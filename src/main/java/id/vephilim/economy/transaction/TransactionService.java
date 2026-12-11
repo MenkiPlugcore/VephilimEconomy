@@ -34,6 +34,8 @@ public final class TransactionService {
    private final int maxAmount;
    private final boolean auditRejected;
    private final boolean auditBusyRejected;
+   private final String providerPlugin, providerName;
+   private final java.util.function.Consumer<CommittedReceipt> receiptSink;
    private final Map<String, ReentrantLock> listingLocks = new ConcurrentHashMap<>();
    private final Map<UUID, Long> lastTransaction = new ConcurrentHashMap<>();
    private final Set<UUID> inFlightPlayers = ConcurrentHashMap.newKeySet();
@@ -50,7 +52,10 @@ public final class TransactionService {
       long cooldownMillis,
       int maxAmount,
       boolean auditRejected,
-      boolean auditBusyRejected
+      boolean auditBusyRejected,
+      String providerPlugin,
+      String providerName,
+      java.util.function.Consumer<CommittedReceipt> receiptSink
    ) {
       this.economy = economy;
       this.stocks = stocks;
@@ -64,6 +69,9 @@ public final class TransactionService {
       this.maxAmount = Math.max(1, Math.min(2304, maxAmount));
       this.auditRejected = auditRejected;
       this.auditBusyRejected = auditBusyRejected;
+      this.providerPlugin = providerPlugin;
+      this.providerName = providerName;
+      this.receiptSink = java.util.Objects.requireNonNull(receiptSink);
    }
 
    public TransactionResult execute(Player player, Shop shop, ShopListing listing, TransactionType type, int amount) {
@@ -318,6 +326,7 @@ public final class TransactionService {
                      ? discountDetail
                      : (discountDetail.isBlank() ? marketDetail : marketDetail + "; " + discountDetail);
                   this.record(player, shop, listing, TransactionType.BUY, result, "SUCCESS", auditDetail);
+                  this.committed(player, shop, listing, TransactionType.BUY, result);
                   return result;
                }
             }
@@ -463,6 +472,7 @@ public final class TransactionService {
 
                      TransactionResult result = new TransactionResult(tx, true, TransactionFailure.NONE, amount, unitPrice, total, stockBefore, stockAfter);
                      this.record(player, shop, listing, TransactionType.SELL, result, "SUCCESS", this.pricingDetail(shop, listing, unitPrice));
+                     this.committed(player, shop, listing, TransactionType.SELL, result);
                      return result;
                   }
                }
@@ -602,6 +612,19 @@ public final class TransactionService {
                detail
             )
          );
+   }
+
+   private void committed(Player player, Shop shop, ShopListing listing, TransactionType type, TransactionResult result) {
+      // Only reached after stock persistence and journal completion.
+      try {
+         if (!result.success() || result.failure() != TransactionFailure.NONE) return;
+         this.receiptSink.accept(new CommittedReceipt(result.transactionId(), player.getUniqueId(),
+             player.getWorld().getUID(), shop.id(), listing.id(), listing.material().name(), type.name(),
+             result.amount(), result.unitPrice(), result.total(), result.stockBefore(), result.stockAfter(),
+             Instant.now(), this.providerPlugin, this.providerName));
+      } catch (RuntimeException | LinkageError failure) {
+         this.logger.warning("Post-commit receipt unavailable for " + result.transactionId() + "; shop transaction remains committed");
+      }
    }
 
    private static double safeTotal(double unitPrice, int amount) {

@@ -6,7 +6,7 @@ plugins {
     id("com.gradleup.shadow") version "8.3.6"
 }
 group = "id.vephilim"
-version = "1.2.0-RC2"
+version = "1.2.0-RC3"
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(21)) }
 repositories {
     exclusiveContent {
@@ -74,21 +74,25 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
         ZipFile(jar).use { zip ->
             val names = zip.entries().asSequence().map { it.name }.toList()
             val actual = names.filter { it.startsWith("id/vephilim/economy/") && !it.startsWith("id/vephilim/economy/libs/") && it.endsWith(".class") }.toSet()
-            val expectedRc2 = expected + "id/vephilim/economy/LegacyDataMigration.class"
+            val expectedRc2 = expected + setOf("id/vephilim/economy/LegacyDataMigration.class", "id/vephilim/economy/transaction/CommittedReceipt.class", "id/vephilim/economy/transaction/ReceiptFeed.class")
             check(actual == expectedRc2) { "Recovery class inventory changed; missing=${expectedRc2-actual}; extra=${actual-expectedRc2}" }
             check(names.none { it.startsWith("id/cdr/vephilimeconomy/") }) { "Legacy package leaked" }
             for (line in file("recovery-resource-sha256.txt").readLines().filter { it.isNotBlank() }) {
                 val (hash, name) = line.split("  ", limit=2)
                 val entry = requireNotNull(zip.getEntry(name)) { "Missing resource: $name" }
                 check(names.count { it == name } == 1) { "Duplicate resource: $name" }
-                check(sha256(zip.getInputStream(entry).use { it.readBytes() }) == hash) { "Resource mismatch: $name" }
+                val bytes = zip.getInputStream(entry).use { it.readBytes() }
+                if (name == "plugin.yml") {
+                    check(bytes.contentEquals(file("src/main/resources/plugin.yml").readBytes())) { "Plugin descriptor mismatch" }
+                    check(bytes.toString(Charsets.UTF_8).lineSequence().any { it == "version: '1.2.0-RC3'" }) { "Wrong plugin version" }
+                } else check(sha256(bytes) == hash) { "Resource mismatch: $name" }
             }
             for (name in listOf("paper/AruPlugin.class", "AruRuntime.class", "BridgeV1.class")) {
                 check(zip.getEntry("id/vephilim/economy/libs/aruapi/$name") != null) { "Missing relocated SDK: $name" }
             }
             check(names.none { it.startsWith("com/arunika/aruapi/") || it.startsWith("org/bukkit/") || it.startsWith("io/papermc/paper/") || it.startsWith("net/citizensnpcs/") || it.startsWith("net/milkbowl/vault/") }) { "Unexpected bundled dependency" }
         }
-        println("VEPHILIM_ECONOMY_JAR_PASS (129 renamed recovery classes + migration, resources and SDK; not runtime approval)")
+        println("VEPHILIM_ECONOMY_JAR_PASS (129 renamed recovery classes + migration + receipt API, resources and SDK; not runtime approval)")
         println("JAR SHA256=" + sha256(jar.readBytes()))
     }
 }
@@ -101,3 +105,10 @@ val verifyMigration = tasks.register<JavaExec>("verifyMigration") {
     mainClass.set("id.vephilim.economy.MigrationSelfTest")
 }
 tasks.check { dependsOn(verifyMigration) }
+
+val verifyTransactionApi = tasks.register<JavaExec>("verifyTransactionApi") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("id.vephilim.economy.transaction.ReceiptFeedSelfTest")
+}
+tasks.check { dependsOn(verifyTransactionApi) }

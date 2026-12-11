@@ -43,6 +43,9 @@ public final class VephilimEconomy extends AruPlugin {
    private RuntimeSafetyState safetyState;
    private PendingTransactionJournal pendingJournal;
    private EconomyBridge economy;
+   private RegisteredServiceProvider<Economy> economyRegistration;
+   private id.vephilim.economy.transaction.ReceiptFeed receipts;
+   private org.bukkit.scheduler.BukkitTask receiptTask;
    private ShopRegistry shopRegistry;
    private StockRepository stockRepository;
    private DynamicPricingService dynamicPricingService;
@@ -89,6 +92,11 @@ public final class VephilimEconomy extends AruPlugin {
          this.getLogger().severe("Vault ditemukan, tetapi tidak ada economy provider yang terdaftar. Plugin dinonaktifkan.");
          this.getServer().getPluginManager().disablePlugin(this);
       } else {
+         this.receipts = new id.vephilim.economy.transaction.ReceiptFeed();
+         this.bridge().register("vephilim.economy", 1, request -> {
+            if (!this.receiptProviderCurrent() || this.receipts == null) return java.util.Map.of("state", "UNAVAILABLE");
+            return this.receipts.query(request, java.time.Instant.now());
+         });
          ShopRegistry initialRegistry = new ShopRegistry();
 
          try {
@@ -142,12 +150,16 @@ public final class VephilimEconomy extends AruPlugin {
             command.setTabCompleter(commandHandler);
             this.logDiagnostics("Startup");
             RoyalAdminPanel.install(this);
+            this.receiptTask = this.getServer().getScheduler().runTaskTimer(this, this::deliverReceipts, 1L, 1L);
          }
       }
    }
 
    @Override
    protected void onAruDisable() {
+      if (this.receiptTask != null) { this.receiptTask.cancel(); this.receiptTask = null; }
+      if (this.receipts != null) { this.receipts.close(); this.receipts = null; }
+      this.economyRegistration = null;
       this.closeOpenShopInventories();
       this.unregisterRuntimeListeners();
       if (this.transactionService != null) {
@@ -548,7 +560,12 @@ public final class VephilimEconomy extends AruPlugin {
          settings.cooldownMillis(),
          settings.maxAmount(),
          settings.auditRejected(),
-         settings.auditBusyRejected()
+         settings.auditBusyRejected(),
+         this.economyRegistration.getPlugin().getName(),
+         this.economyRegistration.getProvider().getName(),
+         receipt -> {
+            if (this.receipts != null && this.receiptProviderCurrent()) this.receipts.offer(receipt, java.time.Instant.now());
+         }
       );
    }
 
@@ -708,9 +725,36 @@ public final class VephilimEconomy extends AruPlugin {
       RegisteredServiceProvider<Economy> provider = this.getServer().getServicesManager().getRegistration(Economy.class);
       if (provider != null && provider.getProvider() != null) {
          this.getLogger().info("Vault economy provider: " + ((Economy)provider.getProvider()).getName());
+         this.economyRegistration = provider;
          return new VaultEconomyBridge((Economy)provider.getProvider());
       } else {
          return null;
+      }
+   }
+
+   private boolean receiptProviderCurrent() {
+      var original = this.economyRegistration;
+      var live = this.getServer().getServicesManager().getRegistration(Economy.class);
+      return original != null && live != null && original.getPlugin().isEnabled()
+         && live.getPlugin() == original.getPlugin() && live.getProvider() == original.getProvider();
+   }
+
+   // Outside transaction locks; never roll back shop mutations for a notification failure.
+   private void deliverReceipts() {
+      var feed = this.receipts;
+      if (feed == null || !this.isEnabled()) return;
+      if (!this.receiptProviderCurrent()) { feed.close(); return; }
+      for (int i = 0; i < 16; i++) {
+         if (!this.isEnabled() || this.receipts != feed) return;
+         var receipt = feed.poll(java.time.Instant.now());
+         if (receipt == null) return;
+         var target = this.getServer().getPluginManager().getPlugin("VephilimProfessions");
+         if (target == null || !target.isEnabled()) { feed.deliveryMiss(); continue; }
+         try {
+            var report = this.events().publish("vephilim.economy.committed", 1, receipt.payload(),
+                java.util.List.of(new com.arunika.aruapi.events.EventBus.Target(target.getName(), target)));
+            if (report.deliveries().stream().anyMatch(d -> !d.status().equals("DELIVERED"))) feed.deliveryMiss();
+         } catch (RuntimeException | LinkageError failure) { feed.deliveryMiss(); }
       }
    }
 
