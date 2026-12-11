@@ -119,3 +119,14 @@ val verifyHardening = tasks.register<JavaExec>("verifyHardening") {
     mainClass.set("id.vephilim.economy.transaction.HardeningSelfTest")
 }
 tasks.check { dependsOn(verifyHardening) }
+
+ // Separate test-only plugin. Never bundled into shadowJar or candidate JAR.
+val runtimeProbe by sourceSets.creating
+configurations[runtimeProbe.compileOnlyConfigurationName].extendsFrom(configurations.compileOnly.get())
+tasks.register<Jar>("runtimeProbeJar") {
+    dependsOn(tasks.named(runtimeProbe.classesTaskName))
+    from(runtimeProbe.output)
+    archiveBaseName.set("VephilimEconomyRuntimeProbe")
+    archiveVersion.set("1")
+    archiveClassifier.set("")
+}

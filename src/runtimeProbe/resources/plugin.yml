@@ -1,0 +1,6 @@
+name: VephilimEconomyRuntimeProbe
+version: '1'
+main: id.vephilim.probe.RuntimeProbe
+api-version: '1.21.11'
+depend: [VephilimEconomy]
+description: Isolated staging smoke probe. Never deploy to production.
