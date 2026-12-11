@@ -35,6 +35,7 @@ public final class RoyalAdminPanel implements Listener {
    private final VephilimEconomy plugin;
    private final Map<UUID, RoyalAdminPanel.Pending> pending = new ConcurrentHashMap<>();
    private final Map<UUID, Long> generations = new HashMap<>();
+   private long generationSequence;
 
    private RoyalAdminPanel(VephilimEconomy var1) {
       this.plugin = var1;
@@ -50,7 +51,9 @@ public final class RoyalAdminPanel implements Listener {
    }
 
    private long bump(Player var1) {
-      return this.generations.merge(var1.getUniqueId(), 1L, Long::sum);
+      long next = ++this.generationSequence;
+      this.generations.put(var1.getUniqueId(), next);
+      return next;
    }
 
    @EventHandler(
@@ -86,7 +89,7 @@ public final class RoyalAdminPanel implements Listener {
          var1.setCancelled(true);
          if (var1.getWhoClicked() instanceof Player var7 && var2.owner.equals(var7.getUniqueId()) && this.allowed(var7)) {
             if (var1.getRawSlot() >= 0 && var1.getRawSlot() < 54 && (var1.isLeftClick() || var1.isRightClick())) {
-               Consumer var8 = var2.actions.get(var1.getRawSlot());
+               Consumer<Player> var8 = var2.actions.get(var1.getRawSlot());
                if (var8 != null) {
                   long var5 = this.bump(var7);
                   Bukkit.getScheduler()

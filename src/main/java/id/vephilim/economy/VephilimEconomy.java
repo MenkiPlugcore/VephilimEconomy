@@ -192,6 +192,8 @@ public final class VephilimEconomy extends AruPlugin {
    }
 
    public synchronized VephilimEconomy.ReloadResult reloadRuntime() {
+      if (!org.bukkit.Bukkit.isPrimaryThread() || (this.transactionService != null && this.transactionService.inFlightCount() != 0))
+         return new VephilimEconomy.ReloadResult(false, "Operation unavailable during transaction or outside main thread.");
       if (this.isEnabled() && this.stockRepository != null && this.economy != null && this.safetyState != null && this.pendingJournal != null) {
          ShopRegistry candidate = new ShopRegistry();
 
@@ -476,6 +478,10 @@ public final class VephilimEconomy extends AruPlugin {
    }
 
    public synchronized VephilimEconomy.ReloadResult unlockSafety(String actor) {
+      if (!org.bukkit.Bukkit.isPrimaryThread() || (this.transactionService != null && this.transactionService.inFlightCount() != 0))
+         return new VephilimEconomy.ReloadResult(false, "Operation unavailable during transaction or outside main thread.");
+      if (!this.receiptProviderCurrent())
+         return new VephilimEconomy.ReloadResult(false, "Vault provider unavailable or changed; restart required before recovery.");
       if (this.safetyState == null || this.stockRepository == null || this.pendingJournal == null) {
          return new VephilimEconomy.ReloadResult(false, "Safety/storage runtime belum siap.");
       } else if (!this.safetyState.isStopped()) {
@@ -565,7 +571,8 @@ public final class VephilimEconomy extends AruPlugin {
          this.economyRegistration.getProvider().getName(),
          receipt -> {
             if (this.receipts != null && this.receiptProviderCurrent()) this.receipts.offer(receipt, java.time.Instant.now());
-         }
+         },
+         this::receiptProviderCurrent
       );
    }
 
@@ -743,8 +750,10 @@ public final class VephilimEconomy extends AruPlugin {
    private void deliverReceipts() {
       var feed = this.receipts;
       if (feed == null || !this.isEnabled()) return;
-      if (!this.receiptProviderCurrent()) { feed.close(); return; }
+      if (!this.receiptProviderCurrent()) { feed.close(); this.receiptTask.cancel(); return; }
+      long started = System.nanoTime();
       for (int i = 0; i < 16; i++) {
+         if (i > 0 && System.nanoTime() - started >= 1_000_000L) return;
          if (!this.isEnabled() || this.receipts != feed) return;
          var receipt = feed.poll(java.time.Instant.now());
          if (receipt == null) return;

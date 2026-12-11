@@ -11,11 +11,7 @@ import id.vephilim.economy.storage.StockRepository;
 import id.vephilim.economy.util.InventoryUtil;
 import java.io.IOException;
 import java.time.Instant;
-import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Logger;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
@@ -36,9 +32,8 @@ public final class TransactionService {
    private final boolean auditBusyRejected;
    private final String providerPlugin, providerName;
    private final java.util.function.Consumer<CommittedReceipt> receiptSink;
-   private final Map<String, ReentrantLock> listingLocks = new ConcurrentHashMap<>();
-   private final Map<UUID, Long> lastTransaction = new ConcurrentHashMap<>();
-   private final Set<UUID> inFlightPlayers = ConcurrentHashMap.newKeySet();
+   private final TransactionGate gate;
+   private final java.util.function.BooleanSupplier providerCurrent;
 
    public TransactionService(
       EconomyBridge economy,
@@ -55,7 +50,8 @@ public final class TransactionService {
       boolean auditBusyRejected,
       String providerPlugin,
       String providerName,
-      java.util.function.Consumer<CommittedReceipt> receiptSink
+      java.util.function.Consumer<CommittedReceipt> receiptSink,
+      java.util.function.BooleanSupplier providerCurrent
    ) {
       this.economy = economy;
       this.stocks = stocks;
@@ -72,6 +68,8 @@ public final class TransactionService {
       this.providerPlugin = providerPlugin;
       this.providerName = providerName;
       this.receiptSink = java.util.Objects.requireNonNull(receiptSink);
+      this.providerCurrent = java.util.Objects.requireNonNull(providerCurrent);
+      this.gate = new TransactionGate(this.cooldownMillis);
    }
 
    public TransactionResult execute(Player player, Shop shop, ShopListing listing, TransactionType type, int amount) {
@@ -80,89 +78,45 @@ public final class TransactionService {
 
    public TransactionResult execute(Player player, Shop shop, ShopListing listing, TransactionType type, int amount, double expectedUnitPrice) {
       UUID transactionId = UUID.randomUUID();
-      if (this.safetyState.isStopped()) {
-         return this.safetyStopped(transactionId, player, shop, listing, type, amount);
-      } else if (!Bukkit.isPrimaryThread()) {
-         this.logger
-            .severe(
-               "Blocked asynchronous economy transaction attempt: tx="
-                  + transactionId
-                  + ", player="
-                  + player.getUniqueId()
-                  + ", shop="
-                  + shop.id()
-                  + ", listing="
-                  + listing.id()
-            );
-         return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "asynchronous transaction attempt blocked");
-      } else if (amount > 0 && amount <= this.maxAmount) {
-         if ((type != TransactionType.BUY || listing.mode().canBuy()) && (type != TransactionType.SELL || listing.mode().canSell())) {
-            UUID playerId = player.getUniqueId();
-            if (!this.inFlightPlayers.add(playerId)) {
-               return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.BUSY, "player already has an in-flight transaction");
-            } else {
-               TransactionResult lockKey;
-               try {
-                  long now = System.currentTimeMillis();
-                  Long previous = this.lastTransaction.get(playerId);
-                  if (previous == null || now - previous >= this.cooldownMillis) {
-                     this.lastTransaction.put(playerId, now);
-                     String lockKeyx = shop.id() + "|" + listing.id();
-                     ReentrantLock lock = this.listingLocks.computeIfAbsent(lockKeyx, ignored -> new ReentrantLock());
-                     if (!lock.tryLock()) {
-                        return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.BUSY, "listing transaction lock busy");
-                     }
-
-                     try {
-                        if (!this.safetyState.isStopped()) {
-                           return type == TransactionType.BUY
-                              ? this.buy(transactionId, player, shop, listing, amount, expectedUnitPrice)
-                              : this.sell(transactionId, player, shop, listing, amount, expectedUnitPrice);
-                        }
-
-                        return this.safetyStopped(transactionId, player, shop, listing, type, amount);
-                     } finally {
-                        lock.unlock();
-                     }
-                  }
-
-                  lockKey = this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.BUSY, "player transaction cooldown");
-               } finally {
-                  this.inFlightPlayers.remove(playerId);
-               }
-
-               return lockKey;
-            }
-         } else {
-            return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "listing mode does not allow " + type);
+      // Reject before touching Bukkit objects, pricing, storage or audit on a foreign thread.
+      if (!Bukkit.isPrimaryThread()) return TransactionResult.failed(transactionId, TransactionFailure.NOT_ALLOWED);
+      if (this.gate.closed()) return TransactionResult.failed(transactionId, TransactionFailure.NOT_ALLOWED);
+      // Never reenter a transaction from a Vault callback, even for another player/listing.
+      if (this.gate.active()) return TransactionResult.failed(transactionId, TransactionFailure.BUSY);
+      if (this.safetyState.isStopped()) return TransactionResult.failed(transactionId, TransactionFailure.SAFETY_STOP);
+      if (player == null || shop == null || listing == null || type == null)
+         return TransactionResult.failed(transactionId, TransactionFailure.NOT_ALLOWED);
+      UUID playerId = player.getUniqueId();
+      if (!this.gate.enter(playerId, System.nanoTime()))
+         return TransactionResult.failed(transactionId, TransactionFailure.BUSY);
+      try {
+         if (!this.providerCurrent.getAsBoolean()) {
+            this.tripSafety(transactionId, "Vault provider changed or unavailable; restart and reconcile before trading");
+            return TransactionResult.failed(transactionId, TransactionFailure.SAFETY_STOP);
          }
-      } else {
-         return this.reject(
-            transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "amount outside allowed range 1-" + this.maxAmount
-         );
+         if (amount <= 0 || amount > this.maxAmount)
+            return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "amount outside allowed range");
+         if ((type == TransactionType.BUY && !listing.mode().canBuy()) || (type == TransactionType.SELL && !listing.mode().canSell()))
+            return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "listing mode does not allow " + type);
+         return type == TransactionType.BUY
+             ? this.buy(transactionId, player, shop, listing, amount, expectedUnitPrice)
+             : this.sell(transactionId, player, shop, listing, amount, expectedUnitPrice);
+      } catch (RuntimeException | LinkageError failure) {
+         // Unknown side effects: do not guess, retry, or issue an automatic compensating payment.
+         this.tripSafety(transactionId, "Unexpected transaction exception; reconcile journal, stock, inventory and Vault: " + failure.getClass().getSimpleName());
+         return TransactionResult.failed(transactionId, TransactionFailure.SAFETY_STOP);
+      } finally {
+         this.gate.leave(playerId);
       }
    }
 
    public void forgetPlayer(UUID playerId) {
-      if (playerId != null) {
-         this.lastTransaction.remove(playerId);
-         this.inFlightPlayers.remove(playerId);
-      }
+      if (Bukkit.isPrimaryThread() && playerId != null) this.gate.forget(playerId);
    }
 
-   public void clearState() {
-      this.lastTransaction.clear();
-      this.inFlightPlayers.clear();
-      this.listingLocks.clear();
-   }
-
-   public int trackedPlayerCount() {
-      return this.lastTransaction.size();
-   }
-
-   public int inFlightCount() {
-      return this.inFlightPlayers.size();
-   }
+   public void clearState() { this.gate.close(); }
+   public int trackedPlayerCount() { return this.gate.tracked(); }
+   public int inFlightCount() { return this.gate.active() ? 1 : 0; }
 
    private TransactionResult buy(UUID tx, Player player, Shop shop, ShopListing listing, int amount, double expectedUnitPrice) {
       int stockBefore = this.stocks.getStock(shop.id(), listing.id());
@@ -325,7 +279,7 @@ public final class TransactionService {
                   String auditDetail = marketDetail.isBlank()
                      ? discountDetail
                      : (discountDetail.isBlank() ? marketDetail : marketDetail + "; " + discountDetail);
-                  this.record(player, shop, listing, TransactionType.BUY, result, "SUCCESS", auditDetail);
+                  this.recordCommitted(player, shop, listing, TransactionType.BUY, result, auditDetail);
                   this.committed(player, shop, listing, TransactionType.BUY, result);
                   return result;
                }
@@ -471,7 +425,7 @@ public final class TransactionService {
                      }
 
                      TransactionResult result = new TransactionResult(tx, true, TransactionFailure.NONE, amount, unitPrice, total, stockBefore, stockAfter);
-                     this.record(player, shop, listing, TransactionType.SELL, result, "SUCCESS", this.pricingDetail(shop, listing, unitPrice));
+                     this.recordCommitted(player, shop, listing, TransactionType.SELL, result, this.pricingDetail(shop, listing, unitPrice));
                      this.committed(player, shop, listing, TransactionType.SELL, result);
                      return result;
                   }
@@ -612,6 +566,13 @@ public final class TransactionService {
                detail
             )
          );
+   }
+
+   private void recordCommitted(Player player, Shop shop, ShopListing listing, TransactionType type, TransactionResult result, String detail) {
+      try { this.record(player, shop, listing, type, result, "SUCCESS", detail); }
+      catch (RuntimeException | LinkageError failure) {
+         this.logger.warning("Success audit unavailable for committed transaction " + result.transactionId());
+      }
    }
 
    private void committed(Player player, Shop shop, ShopListing listing, TransactionType type, TransactionResult result) {

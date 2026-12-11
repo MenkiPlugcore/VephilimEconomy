@@ -71,17 +71,22 @@ public final class PendingTransactionJournal {
    }
 
    public synchronized PendingTransactionJournal.ScanResult scanPending() {
-      this.cleanupTemporaryBestEffort();
-      if (!this.pendingDirectory.isDirectory()) {
+      if (!this.pendingDirectory.exists() && !Files.isSymbolicLink(this.pendingDirectory.toPath())) {
          return new PendingTransactionJournal.ScanResult(0, 0, List.of());
       } else {
-         File[] files = this.pendingDirectory.listFiles((dir, name) -> name.endsWith(".yml"));
-         if (files != null && files.length != 0) {
+         File[] files = Files.isSymbolicLink(this.pendingDirectory.toPath()) ? null : this.pendingDirectory.listFiles((dir, name) -> JournalEvidence.isEvidence(name));
+         if (files == null) {
+            return new PendingTransactionJournal.ScanResult(1, 1, List.of(new PendingTransactionJournal.PendingEvidence(
+               "pending-transactions", null, "UNREADABLE", "unknown", "unknown", "unknown", true)));
+         }
+         if (files.length != 0) {
             List<PendingTransactionJournal.PendingEvidence> evidence = new ArrayList<>();
             int corrupt = 0;
 
             for (File file : files) {
                try {
+                  if (!Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                     throw new IOException("Non-regular journal evidence");
                   YamlConfiguration yaml = loadStrict(file);
                   if (yaml.getInt("meta.schema", -1) != 1) {
                      throw new IOException("unsupported schema " + yaml.getInt("meta.schema", -1));
@@ -89,6 +94,9 @@ public final class PendingTransactionJournal {
 
                   UUID tx = UUID.fromString(yaml.getString("transaction.id", ""));
                   String stage = yaml.getString("transaction.stage", "UNKNOWN");
+                  if (!JournalEvidence.matches(file.getName(), tx)) throw new IOException("Journal filename/UUID mismatch");
+                  PendingTransactionJournal.Stage.valueOf(stage);
+                  if (file.getName().endsWith(".tmp")) stage = "TEMP_" + stage;
                   String player = yaml.getString("player.name", "unknown");
                   String shop = yaml.getString("shop.id", "unknown");
                   String listing = yaml.getString("shop.listing", "unknown");
@@ -118,18 +126,23 @@ public final class PendingTransactionJournal {
          try {
             ensureDirectory(this.recoveryDirectory);
             String stamp = DateTimeFormatter.ISO_INSTANT.format(Instant.now()).replace(':', '-');
-            File[] files = this.pendingDirectory.listFiles((dir, name) -> name.endsWith(".yml"));
+            File[] files = Files.isSymbolicLink(this.pendingDirectory.toPath()) ? null : this.pendingDirectory.listFiles((dir, name) -> JournalEvidence.isEvidence(name));
             if (files == null) {
                throw new IOException("Could not list pending transaction directory");
             } else {
                int archived = 0;
 
+               if (files.length == 0) throw new IOException("Pending evidence disappeared; inspect manually");
+               // Copy all evidence before removing any source, never replace an existing archive.
                for (File source : files) {
+                  if (!Files.isRegularFile(source.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                     throw new IOException("Non-regular journal evidence: " + source.getName());
                   File target = new File(this.recoveryDirectory, stamp + "-" + source.getName());
-                  Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-                  Files.delete(source.toPath());
-                  archived++;
+                  Files.copy(source.toPath(), target.toPath());
+                  if (Files.mismatch(source.toPath(), target.toPath()) != -1L)
+                     throw new IOException("Journal archive verification failed: " + source.getName());
                }
+               for (File source : files) { Files.delete(source.toPath()); archived++; }
 
                String line = Instant.now()
                   + "\taction=ARCHIVE_PENDING\tactor="
@@ -142,7 +155,6 @@ public final class PendingTransactionJournal {
                Files.writeString(
                   this.recoveryLog.toPath(), line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE
                );
-               this.cleanupTemporaryBestEffort();
                return new PendingTransactionJournal.ArchiveResult(true, archived, "Pending transaction evidence diarsipkan=" + archived + ".");
             }
          } catch (IOException var12) {
@@ -182,21 +194,6 @@ public final class PendingTransactionJournal {
          moveReplace(temp, target);
       } else {
          throw new IOException("pending transaction journal verification failed for " + entry.transactionId());
-      }
-   }
-
-   private void cleanupTemporaryBestEffort() {
-      if (this.pendingDirectory.isDirectory()) {
-         File[] temps = this.pendingDirectory.listFiles((dir, name) -> name.endsWith(".tmp"));
-         if (temps != null) {
-            for (File temp : temps) {
-               try {
-                  Files.deleteIfExists(temp.toPath());
-               } catch (IOException var7) {
-                  this.logger.warning("Gagal membersihkan temporary transaction journal " + temp.getName() + ": " + var7.getMessage());
-               }
-            }
-         }
       }
    }
 
