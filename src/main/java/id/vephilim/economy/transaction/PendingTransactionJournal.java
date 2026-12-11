@@ -71,7 +71,7 @@ public final class PendingTransactionJournal {
    }
 
    public synchronized PendingTransactionJournal.ScanResult scanPending() {
-      if (!this.pendingDirectory.exists() && !Files.isSymbolicLink(this.pendingDirectory.toPath())) {
+      if (Files.notExists(this.pendingDirectory.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
          return new PendingTransactionJournal.ScanResult(0, 0, List.of());
       } else {
          File[] files = Files.isSymbolicLink(this.pendingDirectory.toPath()) ? null : this.pendingDirectory.listFiles((dir, name) -> JournalEvidence.isEvidence(name));
