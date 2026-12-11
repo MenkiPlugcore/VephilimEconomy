@@ -1,4 +1,4 @@
-name: RC1 Gradle qualification
+name: RC2 Gradle qualification
 on:
   workflow_dispatch:
 permissions:
@@ -23,6 +23,6 @@ jobs:
         run: gradle --no-daemon clean build verifyAruSdk verifyEconomyJar
       - uses: actions/upload-artifact@v4
         with:
-          name: VephilimEconomy-1.2.0-RC1
-          path: build/libs/VephilimEconomy-1.2.0-RC1.jar
+          name: VephilimEconomy-1.2.0-RC2
+          path: build/libs/VephilimEconomy-1.2.0-RC2.jar
           if-no-files-found: error

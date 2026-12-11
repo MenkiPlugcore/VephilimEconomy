@@ -1,6 +1,6 @@
-name: CdrVephilimEconomy
-version: '1.2.0-RC1'
-main: id.cdr.vephilimeconomy.CdrVephilimEconomy
+name: VephilimEconomy
+version: '1.2.0-RC2'
+main: id.vephilim.economy.VephilimEconomy
 api-version: '1.21.11'
 authors: [MenkiPlugcore]
 description: NPC-first economy for Vephilim Roleplay.
@@ -8,14 +8,14 @@ website: https://github.com/MenkiPlugcore/VephilimEconomy
 depend: [Citizens, Vault]
 
 commands:
-  cve:
-    description: Administrative, shop discount, GUI shop/category editor, Citizens binding, market pricing, RP market events, and economy governance command for CdrVephilimEconomy.
-    usage: /cve <admin|reload|status|doctor|safety|shop|discount|governance|pricing|market>
-    aliases: [veconomy]
+  veconomy:
+    description: Administrative, shop discount, GUI shop/category editor, Citizens binding, market pricing, RP market events, and economy governance command for VephilimEconomy.
+    usage: /veconomy <admin|reload|status|doctor|safety|shop|discount|governance|pricing|market>
+    aliases: [cve]
 
 permissions:
   cdrvephilimeconomy.admin:
-    description: Full administrative permission for CdrVephilimEconomy.
+    description: Full administrative permission for VephilimEconomy.
     default: op
     children:
       cdrvephilimeconomy.shop.view: true
@@ -99,3 +99,105 @@ permissions:
   cdrvephilimeconomy.market.manage:
     description: Create/end RP market events, create supply events, and recover supply evidence without Royal Treasurer scope restrictions.
     default: false
+
+  # Native opt-in aliases; legacy nodes remain authoritative.
+  vephilimeconomy.admin:
+    description: Opt-in alias for cdrvephilimeconomy.admin.
+    default: false
+    children:
+      cdrvephilimeconomy.admin: true
+  vephilimeconomy.shop.view:
+    description: Opt-in alias for cdrvephilimeconomy.shop.view.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.view: true
+  vephilimeconomy.shop.create:
+    description: Opt-in alias for cdrvephilimeconomy.shop.create.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.create: true
+  vephilimeconomy.shop.delete:
+    description: Opt-in alias for cdrvephilimeconomy.shop.delete.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.delete: true
+  vephilimeconomy.shop.bind:
+    description: Opt-in alias for cdrvephilimeconomy.shop.bind.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.bind: true
+  vephilimeconomy.shop.toggle:
+    description: Opt-in alias for cdrvephilimeconomy.shop.toggle.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.toggle: true
+  vephilimeconomy.shop.edit:
+    description: Opt-in alias for cdrvephilimeconomy.shop.edit.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.edit: true
+  vephilimeconomy.shop.item:
+    description: Opt-in alias for cdrvephilimeconomy.shop.item.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.item: true
+  vephilimeconomy.shop.price:
+    description: Opt-in alias for cdrvephilimeconomy.shop.price.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.price: true
+  vephilimeconomy.shop.stock:
+    description: Opt-in alias for cdrvephilimeconomy.shop.stock.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.stock: true
+  vephilimeconomy.shop.manager:
+    description: Opt-in alias for cdrvephilimeconomy.shop.manager.
+    default: false
+    children:
+      cdrvephilimeconomy.shop.manager: true
+  vephilimeconomy.discount.view:
+    description: Opt-in alias for cdrvephilimeconomy.discount.view.
+    default: false
+    children:
+      cdrvephilimeconomy.discount.view: true
+  vephilimeconomy.discount.manage:
+    description: Opt-in alias for cdrvephilimeconomy.discount.manage.
+    default: false
+    children:
+      cdrvephilimeconomy.discount.manage: true
+  vephilimeconomy.governance.view:
+    description: Opt-in alias for cdrvephilimeconomy.governance.view.
+    default: false
+    children:
+      cdrvephilimeconomy.governance.view: true
+  vephilimeconomy.governance.approve:
+    description: Opt-in alias for cdrvephilimeconomy.governance.approve.
+    default: false
+    children:
+      cdrvephilimeconomy.governance.approve: true
+  vephilimeconomy.governance.admin:
+    description: Opt-in alias for cdrvephilimeconomy.governance.admin.
+    default: false
+    children:
+      cdrvephilimeconomy.governance.admin: true
+  vephilimeconomy.pricing.view:
+    description: Opt-in alias for cdrvephilimeconomy.pricing.view.
+    default: false
+    children:
+      cdrvephilimeconomy.pricing.view: true
+  vephilimeconomy.pricing.manage:
+    description: Opt-in alias for cdrvephilimeconomy.pricing.manage.
+    default: false
+    children:
+      cdrvephilimeconomy.pricing.manage: true
+  vephilimeconomy.market.view:
+    description: Opt-in alias for cdrvephilimeconomy.market.view.
+    default: false
+    children:
+      cdrvephilimeconomy.market.view: true
+  vephilimeconomy.market.manage:
+    description: Opt-in alias for cdrvephilimeconomy.market.manage.
+    default: false
+    children:
+      cdrvephilimeconomy.market.manage: true

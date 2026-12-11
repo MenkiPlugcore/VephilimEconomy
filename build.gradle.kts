@@ -6,7 +6,7 @@ plugins {
     id("com.gradleup.shadow") version "8.3.6"
 }
 group = "id.vephilim"
-version = "1.2.0-RC1"
+version = "1.2.0-RC2"
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(21)) }
 repositories {
     exclusiveContent {
@@ -73,8 +73,10 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
         val expected = file("recovery-class-inventory.txt").readLines().filter { it.isNotBlank() }.toSet()
         ZipFile(jar).use { zip ->
             val names = zip.entries().asSequence().map { it.name }.toList()
-            val actual = names.filter { it.startsWith("id/cdr/vephilimeconomy/") && it.endsWith(".class") }.toSet()
-            check(actual == expected) { "Recovery class inventory changed; missing=${expected-actual}; extra=${actual-expected}" }
+            val actual = names.filter { it.startsWith("id/vephilim/economy/") && !it.startsWith("id/vephilim/economy/libs/") && it.endsWith(".class") }.toSet()
+            val expectedRc2 = expected + "id/vephilim/economy/LegacyDataMigration.class"
+            check(actual == expectedRc2) { "Recovery class inventory changed; missing=${expectedRc2-actual}; extra=${actual-expectedRc2}" }
+            check(names.none { it.startsWith("id/cdr/vephilimeconomy/") }) { "Legacy package leaked" }
             for (line in file("recovery-resource-sha256.txt").readLines().filter { it.isNotBlank() }) {
                 val (hash, name) = line.split("  ", limit=2)
                 val entry = requireNotNull(zip.getEntry(name)) { "Missing resource: $name" }
@@ -86,9 +88,16 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
             }
             check(names.none { it.startsWith("com/arunika/aruapi/") || it.startsWith("org/bukkit/") || it.startsWith("io/papermc/paper/") || it.startsWith("net/citizensnpcs/") || it.startsWith("net/milkbowl/vault/") }) { "Unexpected bundled dependency" }
         }
-        println("VEPHILIM_ECONOMY_JAR_PASS (129 recovery classes, resources and SDK; not runtime approval)")
+        println("VEPHILIM_ECONOMY_JAR_PASS (129 renamed recovery classes + migration, resources and SDK; not runtime approval)")
         println("JAR SHA256=" + sha256(jar.readBytes()))
     }
 }
 tasks.check { dependsOn(verifyAruSdk, verifyEconomyJar) }
 tasks.build { dependsOn(tasks.shadowJar) }
+
+val verifyMigration = tasks.register<JavaExec>("verifyMigration") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("id.vephilim.economy.MigrationSelfTest")
+}
+tasks.check { dependsOn(verifyMigration) }
