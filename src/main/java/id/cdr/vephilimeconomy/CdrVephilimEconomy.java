@@ -37,9 +37,9 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.HandlerList;
 import org.bukkit.plugin.RegisteredServiceProvider;
-import org.bukkit.plugin.java.JavaPlugin;
+import com.arunika.aruapi.paper.AruPlugin;
 
-public final class CdrVephilimEconomy extends JavaPlugin {
+public final class CdrVephilimEconomy extends AruPlugin {
    private RuntimeSafetyState safetyState;
    private PendingTransactionJournal pendingJournal;
    private EconomyBridge economy;
@@ -55,7 +55,8 @@ public final class CdrVephilimEconomy extends JavaPlugin {
    private ShopGuiListener shopGuiListener;
    private PlayerTransactionStateListener transactionStateListener;
 
-   public void onEnable() {
+   @Override
+   protected void onAruEnable() {
       this.saveDefaultConfig();
       this.ensureResource("shops.yml");
       this.ensureResource("pricing.yml");
@@ -138,7 +139,8 @@ public final class CdrVephilimEconomy extends JavaPlugin {
       }
    }
 
-   public void onDisable() {
+   @Override
+   protected void onAruDisable() {
       this.closeOpenShopInventories();
       this.unregisterRuntimeListeners();
       if (this.transactionService != null) {

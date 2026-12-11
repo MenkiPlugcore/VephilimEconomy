@@ -1,10 +1,10 @@
 name: CdrVephilimEconomy
-version: '1.1.0-RC1'
+version: '1.2.0-RC1'
 main: id.cdr.vephilimeconomy.CdrVephilimEconomy
 api-version: '1.21.11'
 authors: [MenkiPlugcore]
 description: NPC-first economy for Vephilim Roleplay.
-website: https://github.com/MenkiPlugcore/CdrVephilimEconomy
+website: https://github.com/MenkiPlugcore/VephilimEconomy
 depend: [Citizens, Vault]
 
 commands:

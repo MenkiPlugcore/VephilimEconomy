@@ -1,32 +1,28 @@
-name: Build
-
+name: RC1 Gradle qualification
 on:
-  push:
-    branches:
-      - main
-      - 'dev/**'
-  pull_request:
-
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java 21
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-          cache: maven
-
-      - name: Build
-        run: mvn --batch-mode --no-transfer-progress clean package
-
-      - name: Upload plugin jar
-        uses: actions/upload-artifact@v4
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          name: CdrVephilimEconomy-1.0.0-RC1
-          path: target/CdrVephilimEconomy-*.jar
+          gradle-version: '8.12.1'
+      - name: Qualification
+        env:
+          ARU_PACKAGES_USER: ${{ github.repository_owner }}
+          ARU_PACKAGES_TOKEN: ${{ secrets.ARU_PACKAGES_TOKEN }}
+        run: gradle --no-daemon clean build verifyAruSdk verifyEconomyJar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VephilimEconomy-1.2.0-RC1
+          path: build/libs/VephilimEconomy-1.2.0-RC1.jar
           if-no-files-found: error
