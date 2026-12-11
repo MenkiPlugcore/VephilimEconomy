@@ -31,7 +31,7 @@ dependencies {
     constraints { implementation("com.arunika.aruapi:aruapi-core:1.0.0") { version { strictly("1.0.0") } } }
     compileOnly("io.papermc.paper:paper-api:1.21.11-R0.1-SNAPSHOT")
     compileOnly("net.citizensnpcs:citizens-main:2.0.43-SNAPSHOT") { isTransitive = false }
-    compileOnly("com.github.MilkBowl:VaultAPI:1.7")
+    compileOnly("com.github.MilkBowl:VaultAPI:1.7") { isTransitive = false }
 }
 tasks.withType<JavaCompile>().configureEach { options.encoding = "UTF-8"; options.release.set(21) }
 fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 255) }
