@@ -1,4 +1,4 @@
-name: RC2 Gradle qualification
+name: RC5 staging qualification
 on:
   workflow_dispatch:
 permissions:
@@ -6,6 +6,7 @@ permissions:
   packages: read
 jobs:
   build:
+    if: github.ref == 'refs/heads/release/1.2.0-rc5'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -13,16 +14,21 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.12.1'
-      - name: Qualification
+      - name: Build and staging qualification
         env:
           ARU_PACKAGES_USER: ${{ github.repository_owner }}
           ARU_PACKAGES_TOKEN: ${{ secrets.ARU_PACKAGES_TOKEN }}
-        run: gradle --no-daemon clean build verifyAruSdk verifyEconomyJar
+        run: python scripts/qualify_production.py
       - uses: actions/upload-artifact@v4
         with:
-          name: VephilimEconomy-1.2.0-RC2
-          path: build/libs/VephilimEconomy-1.2.0-RC2.jar
+          name: VephilimEconomy-1.2.0-RC5-STAGING
+          path: |
+            build/qualification/*-STAGING.zip
+            build/qualification/*-STAGING.zip.sha256
           if-no-files-found: error
