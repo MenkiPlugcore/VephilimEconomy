@@ -6,14 +6,16 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 
 public final class PlayerTransactionStateListener implements Listener {
-    private final TransactionService transactions;
+   private final TransactionService transactions;
 
-    public PlayerTransactionStateListener(TransactionService transactions) {
-        this.transactions = transactions;
-    }
+   public PlayerTransactionStateListener(TransactionService transactions) {
+      this.transactions = transactions;
+   }
 
-    @EventHandler(priority = EventPriority.MONITOR)
-    public void onQuit(PlayerQuitEvent event) {
-        transactions.forgetPlayer(event.getPlayer().getUniqueId());
-    }
+   @EventHandler(
+      priority = EventPriority.MONITOR
+   )
+   public void onQuit(PlayerQuitEvent event) {
+      this.transactions.forgetPlayer(event.getPlayer().getUniqueId());
+   }
 }

@@ -6,3 +6,7 @@ target/
 .settings/
 *.log
 /plugins/
+/build/
+/.gradle/
+/recovery-jar-report.json
+*.recovery-fix1.bak

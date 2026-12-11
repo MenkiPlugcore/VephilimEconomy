@@ -2,60 +2,50 @@ package id.cdr.vephilimeconomy.market;
 
 import id.cdr.vephilimeconomy.CdrVephilimEconomy;
 import id.cdr.vephilimeconomy.admin.AdminAuditService;
+import java.io.IOException;
 import org.bukkit.scheduler.BukkitTask;
 
-import java.io.IOException;
-
-/**
- * beta.5 RC3 natural-expiry lifecycle driver.
- *
- * The price effect itself already stops at ends-at inside MarketEvent.activeAt().
- * This service only records that natural expiry durably and emits the RP/history
- * side effects once. It runs on the main thread at a low frequency because the
- * event file is small and lifecycle transitions are rare.
- */
 public final class MarketEventLifecycleService {
-    private static final long INITIAL_DELAY_TICKS = 40L;
-    private static final long PERIOD_TICKS = 1200L; // 60 seconds
+   private static final long INITIAL_DELAY_TICKS = 40L;
+   private static final long PERIOD_TICKS = 1200L;
+   private final CdrVephilimEconomy plugin;
+   private final MarketEventService events;
+   private BukkitTask task;
+   private String lastError = "";
 
-    private final CdrVephilimEconomy plugin;
-    private final MarketEventService events;
-    private BukkitTask task;
-    private String lastError = "";
+   public MarketEventLifecycleService(CdrVephilimEconomy plugin, AdminAuditService audit) {
+      this.plugin = plugin;
+      this.events = new MarketEventService(plugin, audit);
+   }
 
-    public MarketEventLifecycleService(CdrVephilimEconomy plugin, AdminAuditService audit) {
-        this.plugin = plugin;
-        this.events = new MarketEventService(plugin, audit);
-    }
+   public void start() {
+      if (this.task == null) {
+         this.tick();
+         this.task = this.plugin.getServer().getScheduler().runTaskTimer(this.plugin, this::tick, 40L, 1200L);
+      }
+   }
 
-    public void start() {
-        if (task != null) return;
-        tick();
-        task = plugin.getServer().getScheduler().runTaskTimer(
-                plugin, this::tick, INITIAL_DELAY_TICKS, PERIOD_TICKS);
-    }
+   private void tick() {
+      try {
+         this.events.load();
+         MarketEventService.LifecycleResult result = this.events.processExpiredLifecycle();
+         if (result.recorded() > 0) {
+            this.plugin.getLogger().info("Market expiry lifecycle recorded=" + result.recorded() + ", broadcasts=" + result.broadcasts() + ".");
+         }
 
-    private void tick() {
-        try {
-            events.load();
-            MarketEventService.LifecycleResult result = events.processExpiredLifecycle();
-            if (result.recorded() > 0) {
-                plugin.getLogger().info("Market expiry lifecycle recorded=" + result.recorded()
-                        + ", broadcasts=" + result.broadcasts() + ".");
-            }
-            lastError = "";
-        } catch (IOException exception) {
-            String message = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
-            if (!message.equals(lastError)) {
-                plugin.getLogger().severe("Market expiry lifecycle gagal: " + message);
-                lastError = message;
-            }
-        } catch (RuntimeException exception) {
-            String message = exception.getMessage() == null ? exception.getClass().getSimpleName() : exception.getMessage();
-            if (!message.equals(lastError)) {
-                plugin.getLogger().severe("Market expiry lifecycle runtime failure: " + message);
-                lastError = message;
-            }
-        }
-    }
+         this.lastError = "";
+      } catch (IOException var3) {
+         String message = var3.getMessage() == null ? var3.getClass().getSimpleName() : var3.getMessage();
+         if (!message.equals(this.lastError)) {
+            this.plugin.getLogger().severe("Market expiry lifecycle gagal: " + message);
+            this.lastError = message;
+         }
+      } catch (RuntimeException var4) {
+         String messagex = var4.getMessage() == null ? var4.getClass().getSimpleName() : var4.getMessage();
+         if (!messagex.equals(this.lastError)) {
+            this.plugin.getLogger().severe("Market expiry lifecycle runtime failure: " + messagex);
+            this.lastError = messagex;
+         }
+      }
+   }
 }

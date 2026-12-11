@@ -2,12 +2,6 @@ package id.cdr.vephilimeconomy.governance;
 
 import id.cdr.vephilimeconomy.CdrVephilimEconomy;
 import id.cdr.vephilimeconomy.admin.AdminAuditService;
-import org.bukkit.command.CommandSender;
-import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.configuration.file.YamlConfiguration;
-import org.bukkit.entity.Player;
-
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -25,542 +19,625 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import org.bukkit.command.CommandSender;
+import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 
-/**
- * RC4 two-person approval guard for very high-impact governance mutations.
- *
- * The existing GovernanceApprovalService remains the mutation executor and source of
- * truth for request status. This service stores an independent durable first-review
- * attestation. A second distinct reviewer is required before an extreme approval is
- * allowed to reach the normal approval executor.
- */
 public final class GovernanceDualApprovalService {
-    private static final int SCHEMA = 1;
-    private static final String ADMIN_PERMISSION = "cdrvephilimeconomy.admin";
-    private static final String GOVERNANCE_ADMIN_PERMISSION = "cdrvephilimeconomy.governance.admin";
-    private static final String APPROVE_PERMISSION = "cdrvephilimeconomy.governance.approve";
+   private static final int SCHEMA = 1;
+   private static final String ADMIN_PERMISSION = "cdrvephilimeconomy.admin";
+   private static final String GOVERNANCE_ADMIN_PERMISSION = "cdrvephilimeconomy.governance.admin";
+   private static final String APPROVE_PERMISSION = "cdrvephilimeconomy.governance.approve";
+   private final CdrVephilimEconomy plugin;
+   private final GovernanceService governance;
+   private final AdminAuditService audit;
+   private final File file;
+   private final File backupFile;
+   private final File tempFile;
+   private final File historyFile;
+   private final File approvalFile;
+   private final Map<String, GovernanceDualApprovalService.FirstReview> firstReviews = new LinkedHashMap<>();
+   private boolean healthy;
+   private String healthDetail = "not loaded";
 
-    private final CdrVephilimEconomy plugin;
-    private final GovernanceService governance;
-    private final AdminAuditService audit;
-    private final File file;
-    private final File backupFile;
-    private final File tempFile;
-    private final File historyFile;
-    private final File approvalFile;
-    private final Map<String, FirstReview> firstReviews = new LinkedHashMap<>();
+   public GovernanceDualApprovalService(CdrVephilimEconomy plugin, GovernanceService governance) {
+      this.plugin = plugin;
+      this.governance = governance;
+      this.audit = plugin.adminAuditService();
+      this.file = new File(plugin.getDataFolder(), "governance-dual-approval.yml");
+      this.backupFile = new File(plugin.getDataFolder(), "governance-dual-approval.yml.bak");
+      this.tempFile = new File(plugin.getDataFolder(), "governance-dual-approval.yml.tmp");
+      this.historyFile = new File(plugin.getDataFolder(), "logs/governance-dual-approval-history.log");
+      this.approvalFile = new File(plugin.getDataFolder(), "governance-approvals.yml");
+   }
 
-    private boolean healthy;
-    private String healthDetail = "not loaded";
+   public synchronized GovernanceDualApprovalService.Result load() {
+      try {
+         if (!this.file.isFile()) {
+            this.persist(Map.of());
+         }
 
-    public GovernanceDualApprovalService(CdrVephilimEconomy plugin, GovernanceService governance) {
-        this.plugin = plugin;
-        this.governance = governance;
-        this.audit = plugin.adminAuditService();
-        this.file = new File(plugin.getDataFolder(), "governance-dual-approval.yml");
-        this.backupFile = new File(plugin.getDataFolder(), "governance-dual-approval.yml.bak");
-        this.tempFile = new File(plugin.getDataFolder(), "governance-dual-approval.yml.tmp");
-        this.historyFile = new File(plugin.getDataFolder(), "logs/governance-dual-approval-history.log");
-        this.approvalFile = new File(plugin.getDataFolder(), "governance-approvals.yml");
-    }
+         Map<String, GovernanceDualApprovalService.FirstReview> loaded = this.readStrict(this.file);
+         this.firstReviews.clear();
+         this.firstReviews.putAll(loaded);
+         this.healthy = true;
+         this.pruneTerminalEvidence();
+         this.healthDetail = "schema=v1, firstReviews=" + this.firstReviews.size();
+         return GovernanceDualApprovalService.Result.ok("Dual approval guard loaded: " + this.healthDetail + ".");
+      } catch (IOException var2) {
+         this.healthy = false;
+         this.healthDetail = var2.getMessage();
+         this.plugin.getLogger().severe("Dual approval guard fail-closed: " + this.healthDetail);
+         return GovernanceDualApprovalService.Result.fail("Dual approval guard load gagal: " + this.healthDetail);
+      }
+   }
 
-    public synchronized Result load() {
-        try {
-            if (!file.isFile()) {
-                persist(Map.of());
+   public synchronized GovernanceDualApprovalService.Result reload() {
+      return this.load();
+   }
+
+   public synchronized GovernanceDualApprovalService.Gate preApprove(CommandSender reviewer, String rawId) {
+      if (!this.plugin.getConfig().getBoolean("governance.approval.two-person.enabled", true)) {
+         return GovernanceDualApprovalService.Gate.allow("two-person approval disabled");
+      } else {
+         String id = normalize(rawId);
+
+         GovernanceDualApprovalService.ApprovalSnapshot request;
+         try {
+            request = this.readApproval(id);
+         } catch (IOException var16) {
+            return GovernanceDualApprovalService.Gate.block("Two-person guard tidak dapat membaca approval evidence: " + var16.getMessage());
+         }
+
+         if (request == null) {
+            return GovernanceDualApprovalService.Gate.allow("approval tidak ditemukan; serahkan validasi ke approval executor");
+         } else if (!request.status().equals("PENDING")) {
+            this.cleanupIfPresent(id, "status=" + request.status());
+            return GovernanceDualApprovalService.Gate.allow("approval bukan PENDING; serahkan validasi ke approval executor");
+         } else if (!this.isExtreme(request)) {
+            this.cleanupIfPresent(id, "request tidak lagi extreme");
+            return GovernanceDualApprovalService.Gate.allow("single-review approval");
+         } else if (!this.healthy) {
+            return GovernanceDualApprovalService.Gate.block(
+               "Two-person approval storage tidak sehat; extreme approval diblokir fail-closed: " + this.healthDetail
+            );
+         } else if (!request.expiresAt().isAfter(Instant.now())) {
+            return GovernanceDualApprovalService.Gate.allow("request sudah expired; approval executor akan menutup request");
+         } else {
+            GovernanceDualApprovalService.Authorization authorization = this.authorizeReviewer(reviewer, request);
+            if (!authorization.allowed()) {
+               return GovernanceDualApprovalService.Gate.block(authorization.message());
+            } else {
+               String fingerprint = this.fingerprint(request);
+               GovernanceDualApprovalService.FirstReview first = this.firstReviews.get(id);
+               if (first != null && !first.fingerprint().equals(fingerprint)) {
+                  GovernanceDualApprovalService.Result invalidated = this.removeFirstReview(id, "fingerprint changed before second review");
+                  if (!invalidated.success()) {
+                     return GovernanceDualApprovalService.Gate.block(invalidated.message());
+                  }
+
+                  first = null;
+               }
+
+               GovernanceDualApprovalService.ReviewerIdentity identity = this.reviewerIdentity(reviewer, request);
+               if (first == null) {
+                  String detail = auditDetail(request) + "; firstReviewer=" + reviewer.getName() + "; senior=" + authorization.senior();
+
+                  try {
+                     this.audit.record(reviewer.getName(), "GOV_DUAL_APPROVAL_FIRST_REVIEW_REQUEST", detail);
+                  } catch (IOException var14) {
+                     return GovernanceDualApprovalService.Gate.block("First review dibatalkan karena admin audit tidak dapat ditulis: " + var14.getMessage());
+                  }
+
+                  GovernanceDualApprovalService.FirstReview recorded = new GovernanceDualApprovalService.FirstReview(
+                     id, fingerprint, identity.key(), reviewer.getName(), authorization.senior(), Instant.now()
+                  );
+                  Map<String, GovernanceDualApprovalService.FirstReview> candidate = new LinkedHashMap<>(this.firstReviews);
+                  candidate.put(id, recorded);
+
+                  try {
+                     this.persist(candidate);
+                     this.firstReviews.clear();
+                     this.firstReviews.putAll(candidate);
+                     this.healthDetail = "schema=v1, firstReviews=" + this.firstReviews.size();
+                  } catch (IOException var13) {
+                     this.healthy = false;
+                     this.healthDetail = "first review persistence failed: " + var13.getMessage();
+                     return GovernanceDualApprovalService.Gate.block("First review gagal dipersist; extreme approval diblokir fail-closed.");
+                  }
+
+                  this.tryRecord(reviewer.getName(), "GOV_DUAL_APPROVAL_FIRST_REVIEW_RECORDED", detail);
+                  return GovernanceDualApprovalService.Gate.firstRecorded(
+                     "Review pertama untuk approval #"
+                        + id
+                        + " tercatat oleh "
+                        + reviewer.getName()
+                        + ". Dibutuhkan reviewer kedua yang berbeda sebelum mutation dijalankan."
+                  );
+               } else if (first.reviewerKey().equals(identity.key())) {
+                  return GovernanceDualApprovalService.Gate.block(
+                     "Two-person approval membutuhkan reviewer kedua yang berbeda. Review pertama sudah oleh " + first.reviewerName() + "."
+                  );
+               } else {
+                  boolean requireSenior = this.plugin.getConfig().getBoolean("governance.approval.two-person.require-at-least-one-senior-reviewer", true);
+                  if (requireSenior && !first.senior() && !authorization.senior()) {
+                     return GovernanceDualApprovalService.Gate.block(
+                        "Extreme approval membutuhkan minimal satu senior reviewer (Royal Treasurer/governance admin/full admin). Review pertama oleh "
+                           + first.reviewerName()
+                           + " belum memenuhi syarat senior."
+                     );
+                  } else {
+                     try {
+                        this.audit
+                           .record(
+                              reviewer.getName(),
+                              "GOV_DUAL_APPROVAL_SECOND_REVIEW_READY",
+                              auditDetail(request) + "; firstReviewer=" + first.reviewerName() + "; secondReviewer=" + reviewer.getName()
+                           );
+                     } catch (IOException var15) {
+                        return GovernanceDualApprovalService.Gate.block(
+                           "Second review dibatalkan karena admin audit tidak dapat ditulis: " + var15.getMessage()
+                        );
+                     }
+
+                     return GovernanceDualApprovalService.Gate.allow("review kedua valid; approval executor boleh melanjutkan");
+                  }
+               }
             }
-            Map<String, FirstReview> loaded = readStrict(file);
-            firstReviews.clear();
-            firstReviews.putAll(loaded);
-            healthy = true;
-            pruneTerminalEvidence();
-            healthDetail = "schema=v" + SCHEMA + ", firstReviews=" + firstReviews.size();
-            return Result.ok("Dual approval guard loaded: " + healthDetail + ".");
-        } catch (IOException exception) {
-            healthy = false;
-            healthDetail = exception.getMessage();
-            plugin.getLogger().severe("Dual approval guard fail-closed: " + healthDetail);
-            return Result.fail("Dual approval guard load gagal: " + healthDetail);
-        }
-    }
+         }
+      }
+   }
 
-    public synchronized Result reload() {
-        return load();
-    }
-
-    public synchronized Gate preApprove(CommandSender reviewer, String rawId) {
-        if (!plugin.getConfig().getBoolean("governance.approval.two-person.enabled", true)) {
-            return Gate.allow("two-person approval disabled");
-        }
-
-        String id = normalize(rawId);
-        ApprovalSnapshot request;
-        try {
-            request = readApproval(id);
-        } catch (IOException exception) {
-            return Gate.block("Two-person guard tidak dapat membaca approval evidence: " + exception.getMessage());
-        }
-        if (request == null) {
-            return Gate.allow("approval tidak ditemukan; serahkan validasi ke approval executor");
-        }
-        if (!request.status().equals("PENDING")) {
-            cleanupIfPresent(id, "status=" + request.status());
-            return Gate.allow("approval bukan PENDING; serahkan validasi ke approval executor");
-        }
-        if (!isExtreme(request)) {
-            cleanupIfPresent(id, "request tidak lagi extreme");
-            return Gate.allow("single-review approval");
-        }
-        if (!healthy) {
-            return Gate.block("Two-person approval storage tidak sehat; extreme approval diblokir fail-closed: " + healthDetail);
-        }
-        if (!request.expiresAt().isAfter(Instant.now())) {
-            return Gate.allow("request sudah expired; approval executor akan menutup request");
-        }
-
-        Authorization authorization = authorizeReviewer(reviewer, request);
-        if (!authorization.allowed()) {
-            return Gate.block(authorization.message());
-        }
-
-        String fingerprint = fingerprint(request);
-        FirstReview first = firstReviews.get(id);
-        if (first != null && !first.fingerprint().equals(fingerprint)) {
-            Result invalidated = removeFirstReview(id, "fingerprint changed before second review");
-            if (!invalidated.success()) {
-                return Gate.block(invalidated.message());
-            }
-            first = null;
-        }
-
-        ReviewerIdentity identity = reviewerIdentity(reviewer, request);
-        if (first == null) {
-            String detail = auditDetail(request) + "; firstReviewer=" + reviewer.getName()
-                    + "; senior=" + authorization.senior();
-            try {
-                audit.record(reviewer.getName(), "GOV_DUAL_APPROVAL_FIRST_REVIEW_REQUEST", detail);
-            } catch (IOException exception) {
-                return Gate.block("First review dibatalkan karena admin audit tidak dapat ditulis: " + exception.getMessage());
-            }
-
-            FirstReview recorded = new FirstReview(id, fingerprint, identity.key(), reviewer.getName(),
-                    authorization.senior(), Instant.now());
-            Map<String, FirstReview> candidate = new LinkedHashMap<>(firstReviews);
-            candidate.put(id, recorded);
-            try {
-                persist(candidate);
-                firstReviews.clear();
-                firstReviews.putAll(candidate);
-                healthDetail = "schema=v" + SCHEMA + ", firstReviews=" + firstReviews.size();
-            } catch (IOException exception) {
-                healthy = false;
-                healthDetail = "first review persistence failed: " + exception.getMessage();
-                return Gate.block("First review gagal dipersist; extreme approval diblokir fail-closed.");
-            }
-            tryRecord(reviewer.getName(), "GOV_DUAL_APPROVAL_FIRST_REVIEW_RECORDED", detail);
-            return Gate.firstRecorded("Review pertama untuk approval #" + id + " tercatat oleh "
-                    + reviewer.getName() + ". Dibutuhkan reviewer kedua yang berbeda sebelum mutation dijalankan.");
-        }
-
-        if (first.reviewerKey().equals(identity.key())) {
-            return Gate.block("Two-person approval membutuhkan reviewer kedua yang berbeda. Review pertama sudah oleh "
-                    + first.reviewerName() + ".");
-        }
-
-        boolean requireSenior = plugin.getConfig().getBoolean(
-                "governance.approval.two-person.require-at-least-one-senior-reviewer", true);
-        if (requireSenior && !first.senior() && !authorization.senior()) {
-            return Gate.block("Extreme approval membutuhkan minimal satu senior reviewer (Royal Treasurer/governance admin/full admin). "
-                    + "Review pertama oleh " + first.reviewerName() + " belum memenuhi syarat senior.");
-        }
-
-        try {
-            audit.record(reviewer.getName(), "GOV_DUAL_APPROVAL_SECOND_REVIEW_READY",
-                    auditDetail(request) + "; firstReviewer=" + first.reviewerName()
-                            + "; secondReviewer=" + reviewer.getName());
-        } catch (IOException exception) {
-            return Gate.block("Second review dibatalkan karena admin audit tidak dapat ditulis: " + exception.getMessage());
-        }
-        return Gate.allow("review kedua valid; approval executor boleh melanjutkan");
-    }
-
-    public synchronized void afterApprovalAttempt(String rawId) {
-        String id = normalize(rawId);
-        if (!firstReviews.containsKey(id)) return;
-        try {
-            ApprovalSnapshot snapshot = readApproval(id);
+   public synchronized void afterApprovalAttempt(String rawId) {
+      String id = normalize(rawId);
+      if (this.firstReviews.containsKey(id)) {
+         try {
+            GovernanceDualApprovalService.ApprovalSnapshot snapshot = this.readApproval(id);
             if (snapshot == null || !snapshot.status().equals("PENDING")) {
-                removeFirstReview(id, snapshot == null ? "approval removed" : "terminal status=" + snapshot.status());
+               this.removeFirstReview(id, snapshot == null ? "approval removed" : "terminal status=" + snapshot.status());
             }
-        } catch (IOException exception) {
-            plugin.getLogger().warning("Tidak dapat cleanup dual approval #" + id + ": " + exception.getMessage());
-        }
-    }
+         } catch (IOException var4) {
+            this.plugin.getLogger().warning("Tidak dapat cleanup dual approval #" + id + ": " + var4.getMessage());
+         }
+      }
+   }
 
-    public synchronized void afterTerminalAction(String rawId) {
-        afterApprovalAttempt(rawId);
-    }
+   public synchronized void afterTerminalAction(String rawId) {
+      this.afterApprovalAttempt(rawId);
+   }
 
-    public synchronized String describe(String rawId) {
-        String id = normalize(rawId);
-        FirstReview first = firstReviews.get(id);
-        if (first == null) return "dualReview=none";
-        return "dualReview=WAITING_SECOND, firstReviewer=" + first.reviewerName()
-                + ", senior=" + first.senior() + ", at=" + first.at();
-    }
+   public synchronized String describe(String rawId) {
+      String id = normalize(rawId);
+      GovernanceDualApprovalService.FirstReview first = this.firstReviews.get(id);
+      return first == null
+         ? "dualReview=none"
+         : "dualReview=WAITING_SECOND, firstReviewer=" + first.reviewerName() + ", senior=" + first.senior() + ", at=" + first.at();
+   }
 
-    public synchronized String statusSummary() {
-        return "healthy=" + healthy + ", firstReviews=" + firstReviews.size() + ", detail=" + healthDetail;
-    }
+   public synchronized String statusSummary() {
+      return "healthy=" + this.healthy + ", firstReviews=" + this.firstReviews.size() + ", detail=" + this.healthDetail;
+   }
 
-    private boolean isExtreme(ApprovalSnapshot request) {
-        if (request.action().equals("PRICE")) {
-            if (request.beforeValue() <= 0.0D && Double.compare(request.beforeValue(), request.targetValue()) != 0) {
-                return plugin.getConfig().getBoolean(
-                        "governance.approval.two-person.price-from-zero-requires-two", true);
+   private boolean isExtreme(GovernanceDualApprovalService.ApprovalSnapshot request) {
+      if (request.action().equals("PRICE")) {
+         if (request.beforeValue() <= 0.0 && Double.compare(request.beforeValue(), request.targetValue()) != 0) {
+            return this.plugin.getConfig().getBoolean("governance.approval.two-person.price-from-zero-requires-two", true);
+         } else if (request.beforeValue() <= 0.0) {
+            return false;
+         } else {
+            double percent = Math.abs(request.targetValue() - request.beforeValue()) / request.beforeValue() * 100.0;
+            double threshold = sanitizeThreshold(this.plugin.getConfig().getDouble("governance.approval.two-person.price-change-percent-threshold", 100.0));
+            return percent + 1.0E-7 >= threshold;
+         }
+      } else if (!request.action().equals("STOCK_RUNTIME")) {
+         return false;
+      } else if (request.parameter().equalsIgnoreCase("SET")) {
+         return this.plugin.getConfig().getBoolean("governance.approval.two-person.stock-set-requires-two", true);
+      } else {
+         long threshold = Math.max(1L, this.plugin.getConfig().getLong("governance.approval.two-person.stock-delta-threshold", 4096L));
+         return request.amount() >= threshold;
+      }
+   }
+
+   private GovernanceDualApprovalService.Authorization authorizeReviewer(CommandSender reviewer, GovernanceDualApprovalService.ApprovalSnapshot request) {
+      if (reviewer instanceof Player player && request.requesterUuid().equals(player.getUniqueId())) {
+         return GovernanceDualApprovalService.Authorization.denied("Anti-self-approval: requester tidak boleh menjadi reviewer approval sendiri.");
+      } else {
+         boolean admin = reviewer.hasPermission("cdrvephilimeconomy.admin");
+         boolean governanceAdmin = reviewer.hasPermission("cdrvephilimeconomy.governance.admin");
+         if (admin || governanceAdmin) {
+            return GovernanceDualApprovalService.Authorization.allowed(true, "admin reviewer");
+         } else if (reviewer.hasPermission("cdrvephilimeconomy.governance.approve")) {
+            return GovernanceDualApprovalService.Authorization.allowed(this.isTreasurerWithScope(reviewer, request.shopId()), "approval permission reviewer");
+         } else if (reviewer instanceof Player player) {
+            Optional<GovernanceService.Assignment> optional = this.governance.assignmentFor(player.getUniqueId());
+            if (optional.isEmpty()) {
+               return GovernanceDualApprovalService.Authorization.denied("Reviewer tidak memiliki governance assignment.");
+            } else {
+               GovernanceService.Assignment assignment = optional.get();
+               if (!scopeMatches(assignment, request.shopId())) {
+                  return GovernanceDualApprovalService.Authorization.denied("Reviewer tidak memiliki scope untuk shop " + request.shopId() + ".");
+               } else {
+                  return assignment.role().ordinal() <= request.requesterRole().ordinal()
+                     ? GovernanceDualApprovalService.Authorization.denied(
+                        "Reviewer harus memiliki role lebih tinggi dari requester " + request.requesterRole() + "."
+                     )
+                     : GovernanceDualApprovalService.Authorization.allowed(assignment.role() == GovernanceRole.ROYAL_TREASURER, "hierarchy reviewer");
+               }
             }
-            if (request.beforeValue() <= 0.0D) return false;
-            double percent = Math.abs(request.targetValue() - request.beforeValue()) / request.beforeValue() * 100.0D;
-            double threshold = sanitizeThreshold(plugin.getConfig().getDouble(
-                    "governance.approval.two-person.price-change-percent-threshold", 100.0D));
-            return percent + 0.0000001D >= threshold;
-        }
+         } else {
+            return GovernanceDualApprovalService.Authorization.denied("Reviewer tidak memiliki permission approval.");
+         }
+      }
+   }
 
-        if (!request.action().equals("STOCK_RUNTIME")) return false;
-        if (request.parameter().equalsIgnoreCase("SET")) {
-            return plugin.getConfig().getBoolean(
-                    "governance.approval.two-person.stock-set-requires-two", true);
-        }
-        long threshold = Math.max(1L, plugin.getConfig().getLong(
-                "governance.approval.two-person.stock-delta-threshold", 4096L));
-        return request.amount() >= threshold;
-    }
+   private boolean isTreasurerWithScope(CommandSender reviewer, String shopId) {
+      if (reviewer instanceof Player player) {
+         Optional<GovernanceService.Assignment> optional = this.governance.assignmentFor(player.getUniqueId());
+         return optional.filter(value -> value.role() == GovernanceRole.ROYAL_TREASURER).filter(value -> scopeMatches(value, shopId)).isPresent();
+      } else {
+         return false;
+      }
+   }
 
-    private Authorization authorizeReviewer(CommandSender reviewer, ApprovalSnapshot request) {
-        if (reviewer instanceof Player player && request.requesterUuid().equals(player.getUniqueId())) {
-            return Authorization.denied("Anti-self-approval: requester tidak boleh menjadi reviewer approval sendiri.");
-        }
+   private GovernanceDualApprovalService.ReviewerIdentity reviewerIdentity(CommandSender reviewer, GovernanceDualApprovalService.ApprovalSnapshot request) {
+      return reviewer instanceof Player player
+         ? new GovernanceDualApprovalService.ReviewerIdentity("uuid:" + player.getUniqueId(), reviewer.getName())
+         : new GovernanceDualApprovalService.ReviewerIdentity(
+            "sender:" + reviewer.getClass().getName().toLowerCase(Locale.ROOT) + ":" + reviewer.getName().toLowerCase(Locale.ROOT), reviewer.getName()
+         );
+   }
 
-        boolean admin = reviewer.hasPermission(ADMIN_PERMISSION);
-        boolean governanceAdmin = reviewer.hasPermission(GOVERNANCE_ADMIN_PERMISSION);
-        if (admin || governanceAdmin) {
-            return Authorization.allowed(true, "admin reviewer");
-        }
+   private void pruneTerminalEvidence() throws IOException {
+      if (!this.firstReviews.isEmpty()) {
+         Map<String, GovernanceDualApprovalService.FirstReview> candidate = new LinkedHashMap<>(this.firstReviews);
+         boolean changed = false;
 
-        if (reviewer.hasPermission(APPROVE_PERMISSION)) {
-            return Authorization.allowed(isTreasurerWithScope(reviewer, request.shopId()), "approval permission reviewer");
-        }
-
-        if (!(reviewer instanceof Player player)) {
-            return Authorization.denied("Reviewer tidak memiliki permission approval.");
-        }
-        Optional<GovernanceService.Assignment> optional = governance.assignmentFor(player.getUniqueId());
-        if (optional.isEmpty()) {
-            return Authorization.denied("Reviewer tidak memiliki governance assignment.");
-        }
-        GovernanceService.Assignment assignment = optional.get();
-        if (!scopeMatches(assignment, request.shopId())) {
-            return Authorization.denied("Reviewer tidak memiliki scope untuk shop " + request.shopId() + ".");
-        }
-        if (assignment.role().ordinal() <= request.requesterRole().ordinal()) {
-            return Authorization.denied("Reviewer harus memiliki role lebih tinggi dari requester "
-                    + request.requesterRole() + ".");
-        }
-        return Authorization.allowed(assignment.role() == GovernanceRole.ROYAL_TREASURER,
-                "hierarchy reviewer");
-    }
-
-    private boolean isTreasurerWithScope(CommandSender reviewer, String shopId) {
-        if (!(reviewer instanceof Player player)) return false;
-        Optional<GovernanceService.Assignment> optional = governance.assignmentFor(player.getUniqueId());
-        return optional.filter(value -> value.role() == GovernanceRole.ROYAL_TREASURER)
-                .filter(value -> scopeMatches(value, shopId)).isPresent();
-    }
-
-    private ReviewerIdentity reviewerIdentity(CommandSender reviewer, ApprovalSnapshot request) {
-        if (reviewer instanceof Player player) {
-            return new ReviewerIdentity("uuid:" + player.getUniqueId(), reviewer.getName());
-        }
-        return new ReviewerIdentity("sender:" + reviewer.getClass().getName().toLowerCase(Locale.ROOT)
-                + ":" + reviewer.getName().toLowerCase(Locale.ROOT), reviewer.getName());
-    }
-
-    private void pruneTerminalEvidence() throws IOException {
-        if (firstReviews.isEmpty()) return;
-        Map<String, FirstReview> candidate = new LinkedHashMap<>(firstReviews);
-        boolean changed = false;
-        for (String id : firstReviews.keySet()) {
-            ApprovalSnapshot snapshot = readApproval(id);
+         for (String id : this.firstReviews.keySet()) {
+            GovernanceDualApprovalService.ApprovalSnapshot snapshot = this.readApproval(id);
             if (snapshot == null || !snapshot.status().equals("PENDING")) {
-                FirstReview removed = candidate.remove(id);
-                if (removed != null) {
-                    appendHistory(removed, snapshot == null ? "approval missing" : "status=" + snapshot.status());
-                    changed = true;
-                }
+               GovernanceDualApprovalService.FirstReview removed = candidate.remove(id);
+               if (removed != null) {
+                  this.appendHistory(removed, snapshot == null ? "approval missing" : "status=" + snapshot.status());
+                  changed = true;
+               }
             }
-        }
-        if (changed) {
-            persist(candidate);
-            firstReviews.clear();
-            firstReviews.putAll(candidate);
-        }
-    }
+         }
 
-    private void cleanupIfPresent(String id, String reason) {
-        if (!firstReviews.containsKey(id)) return;
-        Result result = removeFirstReview(id, reason);
-        if (!result.success()) {
-            plugin.getLogger().warning(result.message());
-        }
-    }
+         if (changed) {
+            this.persist(candidate);
+            this.firstReviews.clear();
+            this.firstReviews.putAll(candidate);
+         }
+      }
+   }
 
-    private Result removeFirstReview(String id, String reason) {
-        FirstReview old = firstReviews.get(id);
-        if (old == null) return Result.ok("no first review");
-        Map<String, FirstReview> candidate = new LinkedHashMap<>(firstReviews);
-        candidate.remove(id);
-        try {
-            persist(candidate);
-            appendHistory(old, reason);
-            firstReviews.clear();
-            firstReviews.putAll(candidate);
-            healthDetail = "schema=v" + SCHEMA + ", firstReviews=" + firstReviews.size();
-            tryRecord("SYSTEM", "GOV_DUAL_APPROVAL_FIRST_REVIEW_CLEARED",
-                    "approval=" + id + "; reviewer=" + old.reviewerName() + "; reason=" + compact(reason));
-            return Result.ok("first review cleared");
-        } catch (IOException exception) {
-            healthy = false;
-            healthDetail = "cleanup failed: " + exception.getMessage();
-            return Result.fail("Dual approval cleanup gagal: " + exception.getMessage());
-        }
-    }
+   private void cleanupIfPresent(String id, String reason) {
+      if (this.firstReviews.containsKey(id)) {
+         GovernanceDualApprovalService.Result result = this.removeFirstReview(id, reason);
+         if (!result.success()) {
+            this.plugin.getLogger().warning(result.message());
+         }
+      }
+   }
 
-    private ApprovalSnapshot readApproval(String id) throws IOException {
-        if (!approvalFile.isFile()) return null;
-        YamlConfiguration yaml = loadStrict(approvalFile);
-        ConfigurationSection item = yaml.getConfigurationSection("approvals." + id);
-        if (item == null) return null;
-        try {
-            UUID requesterUuid = UUID.fromString(item.getString("requester-uuid", ""));
-            GovernanceRole requesterRole = GovernanceRole.valueOf(
-                    item.getString("requester-role", "").toUpperCase(Locale.ROOT));
-            String action = item.getString("action", "").trim().toUpperCase(Locale.ROOT);
-            String shop = normalize(item.getString("shop", ""));
-            String listing = normalize(item.getString("listing", ""));
-            String parameter = item.getString("parameter", "").trim().toUpperCase(Locale.ROOT);
-            double before = item.getDouble("before", Double.NaN);
-            double target = item.getDouble("target", Double.NaN);
-            int amount = item.getInt("amount", -1);
-            String status = item.getString("status", "").trim().toUpperCase(Locale.ROOT);
-            Instant createdAt = Instant.parse(item.getString("created-at", ""));
-            Instant expiresAt = Instant.parse(item.getString("expires-at", ""));
-            if (action.isBlank() || shop.isBlank() || listing.isBlank() || parameter.isBlank()
-                    || status.isBlank() || !Double.isFinite(before) || !Double.isFinite(target)
-                    || amount < 0 || !expiresAt.isAfter(createdAt)) {
-                throw new IllegalArgumentException("invalid approval fields");
-            }
-            return new ApprovalSnapshot(id, requesterUuid, requesterRole, action, shop, listing,
-                    parameter, before, target, amount, status, createdAt, expiresAt);
-        } catch (IllegalArgumentException | DateTimeParseException exception) {
-            throw new IOException("Approval record invalid #" + id + ": " + exception.getMessage(), exception);
-        }
-    }
+   private GovernanceDualApprovalService.Result removeFirstReview(String id, String reason) {
+      GovernanceDualApprovalService.FirstReview old = this.firstReviews.get(id);
+      if (old == null) {
+         return GovernanceDualApprovalService.Result.ok("no first review");
+      } else {
+         Map<String, GovernanceDualApprovalService.FirstReview> candidate = new LinkedHashMap<>(this.firstReviews);
+         candidate.remove(id);
 
-    private String fingerprint(ApprovalSnapshot request) {
-        String raw = request.requesterUuid() + "|" + request.requesterRole() + "|" + request.action()
-                + "|" + request.shopId() + "|" + request.listingId() + "|" + request.parameter()
-                + "|" + request.beforeValue() + "|" + request.targetValue() + "|" + request.amount()
-                + "|" + request.createdAt() + "|" + request.expiresAt();
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            return HexFormat.of().formatHex(digest.digest(raw.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException exception) {
-            throw new IllegalStateException("SHA-256 unavailable", exception);
-        }
-    }
+         try {
+            this.persist(candidate);
+            this.appendHistory(old, reason);
+            this.firstReviews.clear();
+            this.firstReviews.putAll(candidate);
+            this.healthDetail = "schema=v1, firstReviews=" + this.firstReviews.size();
+            this.tryRecord(
+               "SYSTEM", "GOV_DUAL_APPROVAL_FIRST_REVIEW_CLEARED", "approval=" + id + "; reviewer=" + old.reviewerName() + "; reason=" + compact(reason)
+            );
+            return GovernanceDualApprovalService.Result.ok("first review cleared");
+         } catch (IOException var6) {
+            this.healthy = false;
+            this.healthDetail = "cleanup failed: " + var6.getMessage();
+            return GovernanceDualApprovalService.Result.fail("Dual approval cleanup gagal: " + var6.getMessage());
+         }
+      }
+   }
 
-    private Map<String, FirstReview> readStrict(File source) throws IOException {
-        YamlConfiguration yaml = loadStrict(source);
-        int schema = yaml.getInt("meta.schema", -1);
-        if (schema != SCHEMA) {
-            throw new IOException("governance-dual-approval.yml schema tidak didukung: " + schema);
-        }
-        Map<String, FirstReview> loaded = new LinkedHashMap<>();
-        ConfigurationSection section = yaml.getConfigurationSection("reviews");
-        if (section == null) return loaded;
-        for (String rawId : section.getKeys(false)) {
-            String id = normalize(rawId);
-            ConfigurationSection item = section.getConfigurationSection(rawId);
-            if (item == null) throw new IOException("Dual approval section invalid: " + rawId);
+   private GovernanceDualApprovalService.ApprovalSnapshot readApproval(String id) throws IOException {
+      if (!this.approvalFile.isFile()) {
+         return null;
+      } else {
+         YamlConfiguration yaml = this.loadStrict(this.approvalFile);
+         ConfigurationSection item = yaml.getConfigurationSection("approvals." + id);
+         if (item == null) {
+            return null;
+         } else {
             try {
-                String fingerprint = item.getString("fingerprint", "").trim();
-                String reviewerKey = item.getString("reviewer-key", "").trim();
-                String reviewerName = item.getString("reviewer-name", "").trim();
-                boolean senior = item.getBoolean("senior", false);
-                Instant at = Instant.parse(item.getString("at", ""));
-                if (id.isBlank() || fingerprint.length() != 64 || reviewerKey.isBlank() || reviewerName.isBlank()) {
-                    throw new IllegalArgumentException("invalid first review fields");
-                }
-                loaded.put(id, new FirstReview(id, fingerprint, reviewerKey, reviewerName, senior, at));
-            } catch (IllegalArgumentException | DateTimeParseException exception) {
-                throw new IOException("Dual approval record invalid #" + rawId + ": " + exception.getMessage(), exception);
+               UUID requesterUuid = UUID.fromString(item.getString("requester-uuid", ""));
+               GovernanceRole requesterRole = GovernanceRole.valueOf(item.getString("requester-role", "").toUpperCase(Locale.ROOT));
+               String action = item.getString("action", "").trim().toUpperCase(Locale.ROOT);
+               String shop = normalize(item.getString("shop", ""));
+               String listing = normalize(item.getString("listing", ""));
+               String parameter = item.getString("parameter", "").trim().toUpperCase(Locale.ROOT);
+               double before = item.getDouble("before", Double.NaN);
+               double target = item.getDouble("target", Double.NaN);
+               int amount = item.getInt("amount", -1);
+               String status = item.getString("status", "").trim().toUpperCase(Locale.ROOT);
+               Instant createdAt = Instant.parse(item.getString("created-at", ""));
+               Instant expiresAt = Instant.parse(item.getString("expires-at", ""));
+               if (!action.isBlank()
+                  && !shop.isBlank()
+                  && !listing.isBlank()
+                  && !parameter.isBlank()
+                  && !status.isBlank()
+                  && Double.isFinite(before)
+                  && Double.isFinite(target)
+                  && amount >= 0
+                  && expiresAt.isAfter(createdAt)) {
+                  return new GovernanceDualApprovalService.ApprovalSnapshot(
+                     id, requesterUuid, requesterRole, action, shop, listing, parameter, before, target, amount, status, createdAt, expiresAt
+                  );
+               } else {
+                  throw new IllegalArgumentException("invalid approval fields");
+               }
+            } catch (DateTimeParseException | IllegalArgumentException var18) {
+               throw new IOException("Approval record invalid #" + id + ": " + var18.getMessage(), var18);
             }
-        }
-        return loaded;
-    }
+         }
+      }
+   }
 
-    private void persist(Map<String, FirstReview> source) throws IOException {
-        YamlConfiguration yaml = new YamlConfiguration();
-        yaml.set("meta.schema", SCHEMA);
-        yaml.set("meta.updated-at", Instant.now().toString());
-        ConfigurationSection section = yaml.createSection("reviews");
-        for (FirstReview review : source.values()) {
-            ConfigurationSection item = section.createSection(review.approvalId());
-            item.set("fingerprint", review.fingerprint());
-            item.set("reviewer-key", review.reviewerKey());
-            item.set("reviewer-name", review.reviewerName());
-            item.set("senior", review.senior());
-            item.set("at", review.at().toString());
-        }
-        if (file.isFile()) {
-            Files.copy(file.toPath(), backupFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        }
-        yaml.save(tempFile);
-        readStrict(tempFile);
-        try {
-            Files.move(tempFile.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException exception) {
-            Files.move(tempFile.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tempFile.toPath());
-        }
-    }
+   private String fingerprint(GovernanceDualApprovalService.ApprovalSnapshot request) {
+      String raw = request.requesterUuid()
+         + "|"
+         + request.requesterRole()
+         + "|"
+         + request.action()
+         + "|"
+         + request.shopId()
+         + "|"
+         + request.listingId()
+         + "|"
+         + request.parameter()
+         + "|"
+         + request.beforeValue()
+         + "|"
+         + request.targetValue()
+         + "|"
+         + request.amount()
+         + "|"
+         + request.createdAt()
+         + "|"
+         + request.expiresAt();
 
-    private YamlConfiguration loadStrict(File source) throws IOException {
-        YamlConfiguration yaml = new YamlConfiguration();
-        try {
-            yaml.load(source);
-        } catch (InvalidConfigurationException exception) {
-            throw new IOException("Invalid YAML in " + source.getName() + ": " + exception.getMessage(), exception);
-        }
-        return yaml;
-    }
+      try {
+         MessageDigest digest = MessageDigest.getInstance("SHA-256");
+         return HexFormat.of().formatHex(digest.digest(raw.getBytes(StandardCharsets.UTF_8)));
+      } catch (NoSuchAlgorithmException var4) {
+         throw new IllegalStateException("SHA-256 unavailable", var4);
+      }
+   }
 
-    private void appendHistory(FirstReview review, String reason) throws IOException {
-        File parent = historyFile.getParentFile();
-        if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
-            throw new IOException("Tidak dapat membuat folder logs untuk dual approval history.");
-        }
-        String line = Instant.now() + " approval=" + review.approvalId()
-                + " firstReviewer=" + review.reviewerName() + " senior=" + review.senior()
-                + " reviewedAt=" + review.at() + " reason=" + compact(reason) + System.lineSeparator();
-        Files.writeString(historyFile.toPath(), line, StandardCharsets.UTF_8,
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-    }
+   private Map<String, GovernanceDualApprovalService.FirstReview> readStrict(File source) throws IOException {
+      YamlConfiguration yaml = this.loadStrict(source);
+      int schema = yaml.getInt("meta.schema", -1);
+      if (schema != 1) {
+         throw new IOException("governance-dual-approval.yml schema tidak didukung: " + schema);
+      } else {
+         Map<String, GovernanceDualApprovalService.FirstReview> loaded = new LinkedHashMap<>();
+         ConfigurationSection section = yaml.getConfigurationSection("reviews");
+         if (section == null) {
+            return loaded;
+         } else {
+            for (String rawId : section.getKeys(false)) {
+               String id = normalize(rawId);
+               ConfigurationSection item = section.getConfigurationSection(rawId);
+               if (item == null) {
+                  throw new IOException("Dual approval section invalid: " + rawId);
+               }
 
-    private void tryRecord(String actor, String action, String detail) {
-        try {
-            audit.record(actor, action, detail);
-        } catch (IOException exception) {
-            plugin.getLogger().warning("Gagal menulis dual approval admin audit: " + exception.getMessage());
-        }
-    }
+               try {
+                  String fingerprint = item.getString("fingerprint", "").trim();
+                  String reviewerKey = item.getString("reviewer-key", "").trim();
+                  String reviewerName = item.getString("reviewer-name", "").trim();
+                  boolean senior = item.getBoolean("senior", false);
+                  Instant at = Instant.parse(item.getString("at", ""));
+                  if (id.isBlank() || fingerprint.length() != 64 || reviewerKey.isBlank() || reviewerName.isBlank()) {
+                     throw new IllegalArgumentException("invalid first review fields");
+                  }
 
-    private static boolean scopeMatches(GovernanceService.Assignment assignment, String shopId) {
-        return assignment.scopes().contains("*") || assignment.scopes().contains(normalize(shopId));
-    }
+                  loaded.put(id, new GovernanceDualApprovalService.FirstReview(id, fingerprint, reviewerKey, reviewerName, senior, at));
+               } catch (DateTimeParseException | IllegalArgumentException var15) {
+                  throw new IOException("Dual approval record invalid #" + rawId + ": " + var15.getMessage(), var15);
+               }
+            }
 
-    private static String auditDetail(ApprovalSnapshot request) {
-        return "approval=" + request.id() + "; requester=" + request.requesterUuid()
-                + "; requesterRole=" + request.requesterRole() + "; action=" + request.action()
-                + "; shop=" + request.shopId() + "; listing=" + request.listingId()
-                + "; parameter=" + request.parameter() + "; before=" + request.beforeValue()
-                + "; target=" + request.targetValue() + "; amount=" + request.amount();
-    }
+            return loaded;
+         }
+      }
+   }
 
-    private static double sanitizeThreshold(double value) {
-        if (!Double.isFinite(value)) return Double.MAX_VALUE;
-        return Math.max(0.0D, value);
-    }
+   private void persist(Map<String, GovernanceDualApprovalService.FirstReview> source) throws IOException {
+      YamlConfiguration yaml = new YamlConfiguration();
+      yaml.set("meta.schema", 1);
+      yaml.set("meta.updated-at", Instant.now().toString());
+      ConfigurationSection section = yaml.createSection("reviews");
 
-    private static String normalize(String raw) {
-        return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-    }
+      for (GovernanceDualApprovalService.FirstReview review : source.values()) {
+         ConfigurationSection item = section.createSection(review.approvalId());
+         item.set("fingerprint", review.fingerprint());
+         item.set("reviewer-key", review.reviewerKey());
+         item.set("reviewer-name", review.reviewerName());
+         item.set("senior", review.senior());
+         item.set("at", review.at().toString());
+      }
 
-    private static String compact(String raw) {
-        if (raw == null) return "";
-        String value = raw.replace('\n', ' ').replace('\r', ' ').trim();
-        return value.length() <= 220 ? value : value.substring(0, 217) + "...";
-    }
+      if (this.file.isFile()) {
+         Files.copy(this.file.toPath(), this.backupFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      }
 
-    public record Gate(GateDecision decision, String message) {
-        public static Gate allow(String message) {
-            return new Gate(GateDecision.ALLOW_EXECUTION, message);
-        }
+      yaml.save(this.tempFile);
+      this.readStrict(this.tempFile);
 
-        public static Gate firstRecorded(String message) {
-            return new Gate(GateDecision.FIRST_REVIEW_RECORDED, message);
-        }
+      try {
+         Files.move(this.tempFile.toPath(), this.file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+      } catch (AtomicMoveNotSupportedException var10) {
+         Files.move(this.tempFile.toPath(), this.file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+      } finally {
+         Files.deleteIfExists(this.tempFile.toPath());
+      }
+   }
 
-        public static Gate block(String message) {
-            return new Gate(GateDecision.BLOCKED, message);
-        }
-    }
+   private YamlConfiguration loadStrict(File source) throws IOException {
+      YamlConfiguration yaml = new YamlConfiguration();
 
-    public enum GateDecision {
-        ALLOW_EXECUTION,
-        FIRST_REVIEW_RECORDED,
-        BLOCKED
-    }
+      try {
+         yaml.load(source);
+         return yaml;
+      } catch (InvalidConfigurationException var4) {
+         throw new IOException("Invalid YAML in " + source.getName() + ": " + var4.getMessage(), var4);
+      }
+   }
 
-    private record Authorization(boolean allowed, boolean senior, String message) {
-        static Authorization allowed(boolean senior, String message) {
-            return new Authorization(true, senior, message);
-        }
+   private void appendHistory(GovernanceDualApprovalService.FirstReview review, String reason) throws IOException {
+      File parent = this.historyFile.getParentFile();
+      if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.exists()) {
+         throw new IOException("Tidak dapat membuat folder logs untuk dual approval history.");
+      } else {
+         String line = Instant.now()
+            + " approval="
+            + review.approvalId()
+            + " firstReviewer="
+            + review.reviewerName()
+            + " senior="
+            + review.senior()
+            + " reviewedAt="
+            + review.at()
+            + " reason="
+            + compact(reason)
+            + System.lineSeparator();
+         Files.writeString(this.historyFile.toPath(), line, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+      }
+   }
 
-        static Authorization denied(String message) {
-            return new Authorization(false, false, message);
-        }
-    }
+   private void tryRecord(String actor, String action, String detail) {
+      try {
+         this.audit.record(actor, action, detail);
+      } catch (IOException var5) {
+         this.plugin.getLogger().warning("Gagal menulis dual approval admin audit: " + var5.getMessage());
+      }
+   }
 
-    private record ReviewerIdentity(String key, String name) {
-    }
+   private static boolean scopeMatches(GovernanceService.Assignment assignment, String shopId) {
+      return assignment.scopes().contains("*") || assignment.scopes().contains(normalize(shopId));
+   }
 
-    private record FirstReview(
-            String approvalId,
-            String fingerprint,
-            String reviewerKey,
-            String reviewerName,
-            boolean senior,
-            Instant at
-    ) {
-    }
+   private static String auditDetail(GovernanceDualApprovalService.ApprovalSnapshot request) {
+      return "approval="
+         + request.id()
+         + "; requester="
+         + request.requesterUuid()
+         + "; requesterRole="
+         + request.requesterRole()
+         + "; action="
+         + request.action()
+         + "; shop="
+         + request.shopId()
+         + "; listing="
+         + request.listingId()
+         + "; parameter="
+         + request.parameter()
+         + "; before="
+         + request.beforeValue()
+         + "; target="
+         + request.targetValue()
+         + "; amount="
+         + request.amount();
+   }
 
-    private record ApprovalSnapshot(
-            String id,
-            UUID requesterUuid,
-            GovernanceRole requesterRole,
-            String action,
-            String shopId,
-            String listingId,
-            String parameter,
-            double beforeValue,
-            double targetValue,
-            int amount,
-            String status,
-            Instant createdAt,
-            Instant expiresAt
-    ) {
-    }
+   private static double sanitizeThreshold(double value) {
+      return !Double.isFinite(value) ? Double.MAX_VALUE : Math.max(0.0, value);
+   }
 
-    public record Result(boolean success, String message) {
-        public static Result ok(String message) {
-            return new Result(true, message);
-        }
+   private static String normalize(String raw) {
+      return raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
+   }
 
-        public static Result fail(String message) {
-            return new Result(false, message == null || message.isBlank() ? "unknown error" : message);
-        }
-    }
+   private static String compact(String raw) {
+      if (raw == null) {
+         return "";
+      } else {
+         String value = raw.replace('\n', ' ').replace('\r', ' ').trim();
+         return value.length() <= 220 ? value : value.substring(0, 217) + "...";
+      }
+   }
+
+   private record ApprovalSnapshot(
+      String id,
+      UUID requesterUuid,
+      GovernanceRole requesterRole,
+      String action,
+      String shopId,
+      String listingId,
+      String parameter,
+      double beforeValue,
+      double targetValue,
+      int amount,
+      String status,
+      Instant createdAt,
+      Instant expiresAt
+   ) {
+   }
+
+   private record Authorization(boolean allowed, boolean senior, String message) {
+      static GovernanceDualApprovalService.Authorization allowed(boolean senior, String message) {
+         return new GovernanceDualApprovalService.Authorization(true, senior, message);
+      }
+
+      static GovernanceDualApprovalService.Authorization denied(String message) {
+         return new GovernanceDualApprovalService.Authorization(false, false, message);
+      }
+   }
+
+   private record FirstReview(String approvalId, String fingerprint, String reviewerKey, String reviewerName, boolean senior, Instant at) {
+   }
+
+   public record Gate(GovernanceDualApprovalService.GateDecision decision, String message) {
+      public static GovernanceDualApprovalService.Gate allow(String message) {
+         return new GovernanceDualApprovalService.Gate(GovernanceDualApprovalService.GateDecision.ALLOW_EXECUTION, message);
+      }
+
+      public static GovernanceDualApprovalService.Gate firstRecorded(String message) {
+         return new GovernanceDualApprovalService.Gate(GovernanceDualApprovalService.GateDecision.FIRST_REVIEW_RECORDED, message);
+      }
+
+      public static GovernanceDualApprovalService.Gate block(String message) {
+         return new GovernanceDualApprovalService.Gate(GovernanceDualApprovalService.GateDecision.BLOCKED, message);
+      }
+   }
+
+   public static enum GateDecision {
+      ALLOW_EXECUTION,
+      FIRST_REVIEW_RECORDED,
+      BLOCKED;
+   }
+
+   public record Result(boolean success, String message) {
+      public static GovernanceDualApprovalService.Result ok(String message) {
+         return new GovernanceDualApprovalService.Result(true, message);
+      }
+
+      public static GovernanceDualApprovalService.Result fail(String message) {
+         return new GovernanceDualApprovalService.Result(false, message != null && !message.isBlank() ? message : "unknown error");
+      }
+   }
+
+   private record ReviewerIdentity(String key, String name) {
+   }
 }

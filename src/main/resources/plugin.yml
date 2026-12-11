@@ -1,5 +1,5 @@
 name: CdrVephilimEconomy
-version: '1.0.0-RC1'
+version: '1.1.0-RC1'
 main: id.cdr.vephilimeconomy.CdrVephilimEconomy
 api-version: '1.21.11'
 authors: [MenkiPlugcore]
@@ -9,8 +9,8 @@ depend: [Citizens, Vault]
 
 commands:
   cve:
-    description: Administrative, market pricing, RP market events, and economy governance command for CdrVephilimEconomy.
-    usage: /cve <reload|status|doctor|safety|shop|governance|pricing|market>
+    description: Administrative, shop discount, GUI shop/category editor, Citizens binding, market pricing, RP market events, and economy governance command for CdrVephilimEconomy.
+    usage: /cve <admin|reload|status|doctor|safety|shop|discount|governance|pricing|market>
     aliases: [veconomy]
 
 permissions:
@@ -28,6 +28,8 @@ permissions:
       cdrvephilimeconomy.shop.price: true
       cdrvephilimeconomy.shop.stock: true
       cdrvephilimeconomy.shop.manager: true
+      cdrvephilimeconomy.discount.view: true
+      cdrvephilimeconomy.discount.manage: true
       cdrvephilimeconomy.governance.view: true
       cdrvephilimeconomy.governance.approve: true
       cdrvephilimeconomy.governance.admin: true
@@ -37,16 +39,16 @@ permissions:
       cdrvephilimeconomy.market.manage: true
 
   cdrvephilimeconomy.shop.view:
-    description: View shop list, details, schema, and validation status.
+    description: View shop list, details, schema, validation status, and the in-game category dashboard.
     default: false
   cdrvephilimeconomy.shop.create:
-    description: Create shops.
+    description: Create shops, including categories from the in-game Shop Editor wizard.
     default: false
   cdrvephilimeconomy.shop.delete:
     description: Delete shops.
     default: false
   cdrvephilimeconomy.shop.bind:
-    description: Bind or unbind Citizens NPCs to shops.
+    description: Bind, rebind, or unbind Citizens NPCs from the in-game Shop Editor.
     default: false
   cdrvephilimeconomy.shop.toggle:
     description: Enable or disable shops.
@@ -55,7 +57,7 @@ permissions:
     description: Edit shop display name and inventory size.
     default: false
   cdrvephilimeconomy.shop.item:
-    description: Add, remove, move, and change listing modes.
+    description: Add, remove, move, change listing modes, and use the in-game product editor GUI.
     default: false
   cdrvephilimeconomy.shop.price:
     description: Change listing buy and sell base prices.
@@ -66,6 +68,13 @@ permissions:
   cdrvephilimeconomy.shop.manager:
     description: Set shop responsibility metadata.
     default: false
+
+  cdrvephilimeconomy.discount.view:
+    description: View per-player BUY discount status and assignments.
+    default: false
+  cdrvephilimeconomy.discount.manage:
+    description: Set, remove, clear, and reload per-player BUY discounts.
+    default: op
 
   cdrvephilimeconomy.governance.view:
     description: View economy governance assignments and approval evidence.
