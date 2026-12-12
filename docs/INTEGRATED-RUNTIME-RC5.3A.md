@@ -1,6 +1,6 @@
 # RC5.3A — Integrated runtime negative qualification
 Harness-only branch based on RC5.1. Keep exact Economy RC5 and Professions
-RC3.3 JARs; do NOT clean/rebuild either candidate. Both hashes pinned in
+RC3.3.1 JARs; do NOT clean/rebuild either candidate. Both hashes pinned in
 scripts/integrated_runtime.py. Separate probe only, never deploy it.
 Use existing VephilimRuntimeInputs with Paper 1.21.11, Vault, EssentialsX,
 Citizens; no production configs/data or extra economy/profession JARs.
@@ -36,3 +36,6 @@ User-reported default and legacy boot PASS; native merchant_initial_state FAIL.
 Probe now records actual/expected state, effective fixture config from disk,
 and consumer-side bridge status after startup on mismatch. No gate relaxed.
 Post-startup bridge status does not by itself prove startup readiness.
+
+## RC3.3.1 requalification
+Previous RC3.3 failed native startup with BRIDGE_UNAVAILABLE; post-startup bridge was READY. Consumer fix commit 7d5a9552722dbce7814c3efb6ca9b4286fb59030, user-reported build PASS, SHA-256 97e4fec4b8771dc6644facdd58fe06e7c264ebe78325e6cb91b73d63bd8dffd3. Harness pins this new digest and version; probe at tick 220 allows bounded startup to reach terminal state. Require exactly one native subscription readiness log in native/restart and zero in default/legacy. All original gates remain. All four phases must rerun; prior evidence is historical. Runtime not yet verified.

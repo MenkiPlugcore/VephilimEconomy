@@ -29,7 +29,7 @@ public final class IntegratedProbe extends JavaPlugin {
             getServer().getPluginManager().disablePlugin(this);return;
         }
         report.setProperty("phase",phase);
-        Bukkit.getScheduler().runTaskLater(this,this::inspect,100L);
+        Bukkit.getScheduler().runTaskLater(this,this::inspect,220L);
     }
     private void require(boolean ok,String name) {
         report.setProperty("check."+name,ok?"PASS":"FAIL");
@@ -57,7 +57,7 @@ public final class IntegratedProbe extends JavaPlugin {
             require(Bukkit.getPluginManager().getPlugin("CdrVephilimEconomy")==null,"legacy_absent");
             professions=Bukkit.getPluginManager().getPlugin("VephilimProfessions");
             require(professions!=null && professions.isEnabled(),"professions_enabled");
-            require("0.1.0-RC3.3".equals(professions.getPluginMeta().getVersion()),"professions_version");
+            require("0.1.0-RC3.3.1".equals(professions.getPluginMeta().getVersion()),"professions_version");
             require(Bukkit.getOnlinePlayers().isEmpty(),"no_players");
             for(String dependency:List.of("Vault","Citizens")) {
                 Plugin p=Bukkit.getPluginManager().getPlugin(dependency);

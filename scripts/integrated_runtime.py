@@ -21,8 +21,8 @@ VERSION="1.2.0-RC5"
 CANDIDATE="VephilimEconomy-"+VERSION+".jar"
 EXPECTED="66c3c0a6f63216b12f63e4aa951312a9094fa77f4e07e4c73603a2a411f21989"
 PROBE="VephilimIntegratedRuntimeProbe-1.jar"
-PROFESSION="VephilimProfessions-0.1.0-RC3.3.jar"
-PROFESSION_SHA="a5a371b9e59d5e8a7465347a546731844685dc85d7a70226af1952abddb341d4"
+PROFESSION="VephilimProfessions-0.1.0-RC3.3.1.jar"
+PROFESSION_SHA="97e4fec4b8771dc6644facdd58fe06e7c264ebe78325e6cb91b73d63bd8dffd3"
 BLOCKED={"cdrvephilimeconomy","vephilimeconomy","vephilimeconomyruntimeprobe","vephilimintegratedruntimeprobe","vephilimprofessions"}
 CHECKS={"main_thread","java21","paper_api","candidate_enabled","candidate_version","legacy_absent",
         "professions_enabled","professions_version","no_players","Vault","Citizens","bridge_ready","no_trades","unknown_receipt",
@@ -136,6 +136,8 @@ def boot(java,work,phase,timeout,heap):
     for plugin in ("VephilimEconomy","VephilimProfessions"):
         need("["+plugin+"] AruAPI 1.0.0 READY" in text,"AruAPI READY missing: "+plugin+" "+phase)
     need("Profession payout " not in text,"Unexpected payout log: "+phase)
+    startup_count=text.count("Merchant native subscription READY attempts=")
+    need(startup_count==(1 if phase in ("native","restart") else 0),"Unexpected Merchant subscription count: "+phase)
     need("Stock snapshot berhasil di-flush saat shutdown." in text,"Stock flush missing: "+phase)
     need(not re.search(r"(?im)^.*(?:ERROR|SEVERE).*\[(?:VephilimEconomy|VephilimProfessions)\]",text),
          "Candidate error logged: "+phase)
