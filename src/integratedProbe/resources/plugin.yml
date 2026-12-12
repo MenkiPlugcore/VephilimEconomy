@@ -1,0 +1,6 @@
+name: VephilimIntegratedRuntimeProbe
+version: '1'
+main: id.vephilim.probe.IntegratedProbe
+api-version: '1.21.11'
+depend: [VephilimEconomy, VephilimProfessions]
+description: Isolated test-only cross-plugin negative path probe.

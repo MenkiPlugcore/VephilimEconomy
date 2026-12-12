@@ -130,3 +130,13 @@ tasks.register<Jar>("runtimeProbeJar") {
     archiveVersion.set("1")
     archiveClassifier.set("")
 }
+
+val integratedProbe by sourceSets.creating
+configurations[integratedProbe.compileOnlyConfigurationName].extendsFrom(configurations.compileOnly.get())
+tasks.register<Jar>("integratedProbeJar") {
+    dependsOn(tasks.named(integratedProbe.classesTaskName))
+    from(integratedProbe.output)
+    archiveBaseName.set("VephilimIntegratedRuntimeProbe")
+    archiveVersion.set("1")
+    archiveClassifier.set("")
+}
