@@ -80,7 +80,10 @@ def properties(path,nonce,phase):
         data[key]=value
     need(data.get("nonce")==nonce,"Probe nonce mismatch")
     need(data.get("phase")==phase,"Probe phase mismatch")
-    need(data.get("status")=="PASS","Probe failed: "+str(data.get("failure","inspect log")))
+    if data.get("status")!="PASS":
+        details={k:v for k,v in data.items() if k.startswith(("merchant.initial.","merchant.config.","merchant.consumer.bridge."))}
+        if details: print("PROBE_DIAGNOSTICS: "+json.dumps(details,sort_keys=True),flush=True)
+        raise ValueError("Probe failed: "+str(data.get("failure","inspect log")))
     need({k[6:] for k in data if k.startswith("check.")}==CHECKS,"Probe checks missing")
     need(all(data["check."+k]=="PASS" for k in CHECKS),"Probe check failed")
     need(data.get("doctor.fail")=="0","Doctor failed")

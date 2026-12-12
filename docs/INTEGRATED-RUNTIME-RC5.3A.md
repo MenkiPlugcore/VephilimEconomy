@@ -30,3 +30,9 @@ balance/inventory/stock deltas, one BUY reward, SELL no reward, failure no
 receipt, durable replay, restart, provider drift. Directory fsync used by
 ledger and budget may fail on Windows; do not bypass. Qualify target OS and
 filesystem. RC5.3A keeps global payouts OFF. No production approval.
+
+## RC5.3A diagnostic follow-up
+User-reported default and legacy boot PASS; native merchant_initial_state FAIL.
+Probe now records actual/expected state, effective fixture config from disk,
+and consumer-side bridge status after startup on mismatch. No gate relaxed.
+Post-startup bridge status does not by itself prove startup readiness.

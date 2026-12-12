@@ -146,7 +146,36 @@ public final class IntegratedProbe extends JavaPlugin {
         require(!cfg.getBoolean("economy.enabled",true) && status("payouts").startsWith("payouts=OFF"),"global_payouts_off");
         boolean nativeMode=phase.equals("native")||phase.equals("restart");
         String expected=phase.equals("default")?"OFF":phase.equals("legacy")?"INVALID_CONFIG":"READY";
-        require(status("merchant").equals("trading="+expected+" | observed=0 | rejected=0 | queued=0"),"merchant_initial_state");
+        String actual=status("merchant");
+        report.setProperty("merchant.initial.actual",actual);
+        report.setProperty("merchant.initial.expected",expected);
+        report.setProperty("merchant.config.adapter",cfg.getString("economy.merchant-adapter","<missing>"));
+        report.setProperty("merchant.config.automatic",Boolean.toString(cfg.getBoolean("economy.automatic-trading")));
+        report.setProperty("merchant.config.sharedVault",Boolean.toString(cfg.getBoolean("economy.merchant-confirm-shared-vault")));
+        report.setProperty("merchant.config.shops",Integer.toString(cfg.getStringList("economy.merchant-shops").size()));
+        report.setProperty("merchant.config.minimum",Integer.toString(cfg.getInt("economy.minimum-purchase")));
+        if(!actual.equals("trading="+expected+" | observed=0 | rejected=0 | queued=0")) {
+            getLogger().warning("Merchant initial mismatch: expected="+expected+" actual="+actual
+                +" adapter="+report.getProperty("merchant.config.adapter")
+                +" automatic="+report.getProperty("merchant.config.automatic")
+                +" sharedVault="+report.getProperty("merchant.config.sharedVault")
+                +" shops="+report.getProperty("merchant.config.shops")
+                +" minimum="+report.getProperty("merchant.config.minimum"));
+            try {
+                Class<?> bridge=Class.forName("id.vephilim.professions.libs.aruapi.BridgeV1",false,professions.getClass().getClassLoader());
+                var result=(Map<?,?>)bridge.getMethod("request",Object.class,String.class,String.class,int.class,Map.class)
+                    .invoke(null,host,"call","vephilim.economy",1,Map.of("operation","status"));
+                report.setProperty("merchant.consumer.bridge.status",String.valueOf(result.get("status")));
+                report.setProperty("merchant.consumer.bridge.state",String.valueOf(result.get("data.state")));
+                report.setProperty("merchant.consumer.bridge.topic",String.valueOf(result.get("data.topic")));
+                report.setProperty("merchant.consumer.bridge.major",String.valueOf(result.get("data.major")));
+                getLogger().warning("Consumer Bridge diagnostic (after startup): "+result);
+            } catch(Exception | LinkageError failure) {
+                report.setProperty("merchant.consumer.bridge.error",failure.getClass().getName());
+                getLogger().warning("Consumer Bridge diagnostic failed: "+failure);
+            }
+        }
+        require(actual.equals("trading="+expected+" | observed=0 | rejected=0 | queued=0"),"merchant_initial_state");
         UUID tx=UUID.randomUUID(),id=UUID.randomUUID();
         var payload=Map.ofEntries(Map.entry("transaction",tx.toString()),Map.entry("player",UUID.randomUUID().toString()),
             Map.entry("world",Bukkit.getWorlds().getFirst().getUID().toString()),Map.entry("shop","food"),
