@@ -1,0 +1,9 @@
+name: VephilimTradeRuntimeProbe
+version: '1'
+main: id.vephilim.probe.TradeProbe
+api-version: '1.21.11'
+depend: [VephilimEconomy, VephilimProfessions, Vault]
+commands:
+  vqual:
+    description: Console-only staging transaction observer
+    usage: /vqual <baseline|buy|sell|reject>

@@ -140,3 +140,13 @@ tasks.register<Jar>("integratedProbeJar") {
     archiveVersion.set("1")
     archiveClassifier.set("")
 }
+
+val tradeProbe by sourceSets.creating
+configurations[tradeProbe.compileOnlyConfigurationName].extendsFrom(configurations.compileOnly.get())
+tasks.register<Jar>("tradeProbeJar") {
+    dependsOn(tasks.named(tradeProbe.classesTaskName))
+    from(tradeProbe.output)
+    archiveBaseName.set("VephilimTradeRuntimeProbe")
+    archiveVersion.set("1")
+    archiveClassifier.set("")
+}
