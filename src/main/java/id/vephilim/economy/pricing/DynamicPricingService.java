@@ -354,13 +354,7 @@ public final class DynamicPricingService {
       try {
          MessageDigest digest = MessageDigest.getInstance("SHA-256");
          byte[] bytes = digest.digest(payload.getBytes(StandardCharsets.UTF_8));
-         StringBuilder hex = new StringBuilder(bytes.length * 2);
-
-         for (byte value : bytes) {
-            hex.append(String.format(Locale.ROOT, "%02x", value & 255));
-         }
-
-         return hex.toString();
+         return java.util.HexFormat.of().formatHex(bytes);
       } catch (NoSuchAlgorithmException var10) {
          throw new IllegalStateException("SHA-256 unavailable", var10);
       }
