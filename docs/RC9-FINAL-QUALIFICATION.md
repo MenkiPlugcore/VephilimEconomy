@@ -18,3 +18,11 @@ First run mode `pin` with --inputs, --professions, --economy-sha256, --professio
 
 ## Remaining final release gates
 Actual provider drift, safety lock and recovery, payout cap/cooldown, full crash/restart reconciliation, multi-player load and observed performance, Java/Bedrock end-to-end and staff governance checks remain. The basic qualification runner is not yet executed against RC9 and does not implement these remaining scenarios. Never use RC5 evidence to approve RC9. No automatic replay of uncertain payments. Production release requires successful evidence on exact deployable artifacts; any version/code change requires re-pinning and requalification.
+
+## Operator build evidence — RC9 / RC3.5
+
+Economy tested source baseline 20eaa6569709511cf9c05a028d760ae96b4c1209 (branch head before documentation-only closure; operator excerpt does not print Economy HEAD). Build successful, 26 tasks (25 executed, 1 up-to-date); receipt self-test 40 checks visible. Operator Get-FileHash SHA256: `3a3e55611062f975dd2f03ed5d973d99c1905c54d96c81878d42520874ff6189`. Full 290-check log not supplied.
+
+Professions source 3e21ba5e7ed243d3031d3fa5e65b23484135c26e; SDK/JAR PASS, build successful, 9 tasks (8 executed, 1 up-to-date). Build and Get-FileHash SHA256 agree: `f46e6b1112825e278c15c538429566cd57871986fefd66d4f0afdc8cddc3688d`.
+
+Static build scope closed. Preserve exact JARs, do not rebuild for pinning. New manifest, reviewed dependency/probe hashes and RC9 runtime evidence required. No production approval.
