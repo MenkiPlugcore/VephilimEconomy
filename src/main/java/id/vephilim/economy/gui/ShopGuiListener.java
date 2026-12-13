@@ -60,6 +60,10 @@ public final class ShopGuiListener implements Listener {
       if (top.getHolder() instanceof ShopInventoryHolder holder) {
          event.setCancelled(true);
          if (event.getWhoClicked() instanceof Player player) {
+            if (event.getClickedInventory() != top) {
+               holder.state().cancelConfirmation();
+               return;
+            }
             if (event.getClickedInventory() != null && event.getClickedInventory() == top) {
                Shop shop = this.registry.findById(holder.shopId()).orElse(null);
                if (!holder.state().isViewer(player.getUniqueId()) || holder.state().refreshPending()) return;
@@ -73,6 +77,7 @@ public final class ShopGuiListener implements Listener {
                   this.sendConfigured(player, "messages.too-far", "<red>Kamu terlalu jauh dari pedagang.</red>");
                } else {
                   ShopListing listing = shop.listingBySlot(event.getRawSlot());
+                  if (listing == null) holder.state().cancelConfirmation();
                   if (listing != null) {
                      ClickType click = event.getClick();
                      TransactionType type;
@@ -88,6 +93,7 @@ public final class ShopGuiListener implements Listener {
                         amount = 1;
                      } else {
                         if (click != ClickType.SHIFT_RIGHT) {
+                           holder.state().cancelConfirmation();
                            return;
                         }
 
@@ -103,6 +109,7 @@ public final class ShopGuiListener implements Listener {
                      } else {
                         DynamicPricingService.ChurnDecision churn = this.gui.checkMarketChurn(player, shop, listing, type);
                         if (!churn.allowed()) {
+                           holder.state().cancelConfirmation();
                            long seconds = Math.max(1L, (churn.remainingMillis() + 999L) / 1000L);
                            String message = this.plugin
                               .getConfig()
@@ -110,6 +117,7 @@ public final class ShopGuiListener implements Listener {
                               .replace("{seconds}", Long.toString(seconds));
                            this.sendRaw(player, message);
                         } else {
+                           if (!this.confirmTrade(player, holder, listing, type, amount, displayedPrice)) return;
                            TransactionResult result = this.transactions.execute(player, shop, listing, type, amount, displayedPrice);
                            this.sendResult(player, listing, type, result);
                            if (result.failure() == TransactionFailure.SAFETY_STOP) {
@@ -135,9 +143,31 @@ public final class ShopGuiListener implements Listener {
    @EventHandler
    public void onDrag(InventoryDragEvent event) {
       Inventory top = event.getView().getTopInventory();
-      if (top.getHolder() instanceof ShopInventoryHolder) {
+      if (top.getHolder() instanceof ShopInventoryHolder holder) {
          event.setCancelled(true);
+         holder.state().cancelConfirmation();
       }
+   }
+
+   private boolean confirmTrade(Player player, ShopInventoryHolder holder, ShopListing listing, TransactionType type, int amount, double displayedPrice) {
+      double threshold = this.plugin.getConfig().getDouble("shop-confirmation.minimum-total", 10000.0);
+      if (!Double.isFinite(threshold) || threshold < 0.0) threshold = 10000.0;
+      double total = displayedPrice * amount;
+      boolean allowedMode = type == TransactionType.BUY ? listing.mode().canBuy() : listing.mode().canSell();
+      if (!allowedMode || !Double.isFinite(total) || total <= 0.0 || threshold == 0.0 || total < threshold) {
+         holder.state().cancelConfirmation();
+         return true; // Existing transaction service remains authoritative for all validation.
+      }
+      String key = listing.id() + ":" + type.name() + ":" + amount + ":" + Double.toHexString(displayedPrice);
+      if (holder.state().confirm(key, System.nanoTime())) return true;
+      String message = this.plugin.getConfig().getString("messages.confirm-large-trade",
+         "<yellow>Konfirmasi {action} {amount}x {item} — total <gold>{total}</gold>. Tunggu sebentar, lalu ulangi klik yang sama dalam 5 detik.</yellow>")
+         .replace("{action}", type == TransactionType.BUY ? "beli" : "jual")
+         .replace("{amount}", Integer.toString(amount))
+         .replace("{item}", prettyName(listing.material()))
+         .replace("{total}", escapeMini(this.economy.format(total)));
+      this.sendRaw(player, message);
+      return false;
    }
 
    private void closeIfCurrent(Player player, ShopInventoryHolder holder) {
