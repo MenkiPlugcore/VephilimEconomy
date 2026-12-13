@@ -76,7 +76,7 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
             val actual = names.filter { it.startsWith("id/vephilim/economy/") && !it.startsWith("id/vephilim/economy/libs/") && it.endsWith(".class") }.toSet()
             val expectedRc2 = expected + setOf("id/vephilim/economy/LegacyDataMigration.class", "id/vephilim/economy/transaction/CommittedReceipt.class", "id/vephilim/economy/transaction/ReceiptFeed.class", "id/vephilim/economy/transaction/TransactionGate.class", "id/vephilim/economy/transaction/JournalEvidence.class")
             val expectedRc6 = expectedRc2 + "id/vephilim/economy/gui/ShopViewState.class" + "id/vephilim/economy/admin/AdminInputRules.class" + "id/vephilim/economy/gui/ShopNotifications.class" + "id/vephilim/economy/gui/ShopNotifications\$1.class"
-            val expectedRc7 = expectedRc6 + "id/vephilim/economy/pricing/MarketPriceMath.class"
+            val expectedRc7 = expectedRc6 + "id/vephilim/economy/pricing/MarketPriceMath.class" + "id/vephilim/economy/pricing/MarketStateRules.class"
             check(actual == expectedRc7) { "Class inventory changed; missing=${expectedRc7-actual}; extra=${actual-expectedRc7}" }
             check(names.none { it.startsWith("id/cdr/vephilimeconomy/") }) { "Legacy package leaked" }
             for (line in file("recovery-resource-sha256.txt").readLines().filter { it.isNotBlank() }) {
@@ -180,3 +180,10 @@ val verifyMarketPriceMath = tasks.register<JavaExec>("verifyMarketPriceMath") {
     mainClass.set("id.vephilim.economy.pricing.MarketPriceMathSelfTest")
 }
 tasks.check { dependsOn(verifyMarketPriceMath) }
+
+val verifyMarketStateRules = tasks.register<JavaExec>("verifyMarketStateRules") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("id.vephilim.economy.pricing.MarketStateRulesSelfTest")
+}
+tasks.check { dependsOn(verifyMarketStateRules) }
