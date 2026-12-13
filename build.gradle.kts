@@ -6,7 +6,7 @@ plugins {
     id("com.gradleup.shadow") version "8.3.6"
 }
 group = "id.vephilim"
-version = "1.2.0-RC7"
+version = "1.2.0-RC8"
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(21)) }
 repositories {
     exclusiveContent {
@@ -87,7 +87,7 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
                 val bytes = zip.getInputStream(entry).use { it.readBytes() }
                 if (name == "plugin.yml") {
                     check(bytes.contentEquals(file("src/main/resources/plugin.yml").readBytes())) { "Plugin descriptor mismatch" }
-                    check(bytes.toString(Charsets.UTF_8).lineSequence().any { it == "version: '1.2.0-RC7'" }) { "Wrong plugin version" }
+                    check(bytes.toString(Charsets.UTF_8).lineSequence().any { it == "version: '1.2.0-RC8'" }) { "Wrong plugin version" }
                 } else check(sha256(bytes) == hash) { "Resource mismatch: $name" }
             }
             for (name in listOf("paper/AruPlugin.class", "AruRuntime.class", "BridgeV1.class")) {
