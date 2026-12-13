@@ -15,7 +15,6 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Logger;
 import java.util.regex.Pattern;
 import org.bukkit.configuration.ConfigurationSection;
@@ -29,7 +28,7 @@ public final class DynamicPricingService {
    private final File file;
    private final Logger logger;
    private final Map<String, DynamicPricingService.Policy> policies = new LinkedHashMap<>();
-   private final Map<String, DynamicPricingService.DirectionStamp> recentDirections = new ConcurrentHashMap<>();
+   private MarketChurnGuard churnGuard = new MarketChurnGuard(100_000);
    private MarketStateRepository marketState;
    private MarketEventService marketEvents;
    private boolean globalEnabled;
@@ -45,7 +44,6 @@ public final class DynamicPricingService {
 
    public void load(ShopRegistry registry) throws IOException {
       this.policies.clear();
-      this.recentDirections.clear();
       this.configurationWarnings = 0;
       YamlConfiguration yaml = new YamlConfiguration();
 
@@ -184,46 +182,29 @@ public final class DynamicPricingService {
    }
 
    public DynamicPricingService.ChurnDecision checkChurn(UUID playerId, Shop shop, ShopListing listing, TransactionType requestedType) {
-      if (playerId != null && this.isDynamic(shop.id(), listing.id()) && this.reversalCooldownMillis > 0L) {
-         long now = System.currentTimeMillis();
-         DynamicPricingService.DirectionStamp previous = this.recentDirections.get(directionKey(playerId, shop.id(), listing.id()));
-         if (previous != null && previous.type() != requestedType) {
-            long elapsed = Math.max(0L, now - previous.atMillis());
-            if (elapsed >= this.reversalCooldownMillis) {
-               return DynamicPricingService.ChurnDecision.allow();
-            } else {
-               long remaining = this.reversalCooldownMillis - elapsed;
-               return DynamicPricingService.ChurnDecision.block(
-                  remaining,
-                  "rapid opposite-direction market churn: previous=" + previous.type() + "; requested=" + requestedType + "; remainingMs=" + remaining
-               );
-            }
-         } else {
-            return DynamicPricingService.ChurnDecision.allow();
-         }
-      } else {
-         return DynamicPricingService.ChurnDecision.allow();
-      }
+      if (playerId == null || !this.isDynamic(shop.id(), listing.id()) || this.reversalCooldownMillis <= 0L)
+         return ChurnDecision.allow();
+      long remaining = this.churnGuard.remainingMillis(directionKey(playerId, shop.id(), listing.id()), requestedType,
+         System.nanoTime(), this.reversalCooldownMillis);
+      return remaining == 0L ? ChurnDecision.allow() : ChurnDecision.block(remaining, "market reversal cooldown or guard capacity");
    }
 
    public void recordSuccessfulTransaction(UUID playerId, Shop shop, ShopListing listing, TransactionType type) {
-      if (playerId != null && this.isDynamic(shop.id(), listing.id()) && this.reversalCooldownMillis > 0L) {
-         this.recentDirections.put(directionKey(playerId, shop.id(), listing.id()), new DynamicPricingService.DirectionStamp(type, System.currentTimeMillis()));
-         if (this.recentDirections.size() > 10000) {
-            this.purgeExpiredDirections(System.currentTimeMillis());
-         }
-      }
+      if (playerId != null && this.isDynamic(shop.id(), listing.id()) && this.reversalCooldownMillis > 0L)
+         this.churnGuard.record(directionKey(playerId, shop.id(), listing.id()), type, System.nanoTime());
+   }
+
+   /** Runtime reload is not a fresh server session; retain unexpired direction evidence. */
+   public void inheritChurnFrom(DynamicPricingService previous) {
+      if (previous != null) this.churnGuard = previous.churnGuard;
    }
 
    public void forgetPlayer(UUID playerId) {
-      if (playerId != null && !this.recentDirections.isEmpty()) {
-         String prefix = playerId.toString() + "|";
-         this.recentDirections.keySet().removeIf(key -> key.startsWith(prefix));
-      }
+      // Do not let reconnect reset the market reversal cooldown.
    }
 
    public void clearEphemeralState() {
-      this.recentDirections.clear();
+      this.churnGuard.clear();
    }
 
    public boolean globalEnabled() {
@@ -349,11 +330,6 @@ public final class DynamicPricingService {
       this.logger.warning(message);
    }
 
-   private void purgeExpiredDirections(long nowMillis) {
-      long retention = Math.max(60000L, this.reversalCooldownMillis * 4L);
-      this.recentDirections.entrySet().removeIf(entry -> nowMillis - entry.getValue().atMillis() > retention);
-   }
-
    private static String policyFingerprint(DynamicPricingService.Policy policy, ShopListing listing) {
       String payload = policy.targetStockRatio()
          + "|"
@@ -413,9 +389,6 @@ public final class DynamicPricingService {
       private static DynamicPricingService.ChurnDecision block(long remainingMillis, String detail) {
          return new DynamicPricingService.ChurnDecision(false, Math.max(0L, remainingMillis), detail);
       }
-   }
-
-   private record DirectionStamp(TransactionType type, long atMillis) {
    }
 
    public record Policy(boolean enabled, double targetStockRatio, double sensitivity, double minMultiplier, double maxMultiplier) {
