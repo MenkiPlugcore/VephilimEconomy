@@ -176,7 +176,7 @@ def run(args):
     need(args.inputs is not None,"--inputs required")
     paper,plugins=inputs(args.inputs.resolve())
     candidate=plain(args.candidate.resolve())
-    probe=plain((ROOT/"build"/"libs"/PROBE).resolve())
+    probe=plain(Path(getattr(args,"probe",None) or ROOT/"build"/"libs"/PROBE).resolve())
     profession=plain(args.professions.resolve())
     need(digest(profession)==PROFESSION_SHA and plugin_name(profession)=="VephilimProfessions","Professions candidate mismatch")
     expected=args.expected_sha256.lower()
@@ -187,7 +187,7 @@ def run(args):
     need(java is not None,"Java not found")
     ver=subprocess.run([java,"-version"],env=safe_env(),capture_output=True,text=True)
     need(ver.returncode==0 and re.search(r'version "21(?:[."]|$)',ver.stderr+ver.stdout),"Java 21 required")
-    out=ROOT/"build"/"runtime-qualification"
+    out=getattr(args,"target",None) or ROOT/"build"/"runtime-qualification"
     out.mkdir(parents=True,exist_ok=True)
     work=Path(tempfile.mkdtemp(prefix="integrated-",dir=out))
     print("ISOLATED_WORKDIR: "+str(work),flush=True)
@@ -247,6 +247,7 @@ def run(args):
         save()
         print("EVIDENCE: "+str(path))
         print("EVIDENCE SHA256="+digest(path))
+    return path
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
