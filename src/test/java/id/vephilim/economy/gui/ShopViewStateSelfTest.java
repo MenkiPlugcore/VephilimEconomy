@@ -23,6 +23,21 @@ public final class ShopViewStateSelfTest {
       check(view.refreshPending());
       check(!view.beginRefresh());
       check(!new ShopViewState<>(snapshot, owner).refreshPending());
+      var confirm = new ShopViewState<>(snapshot, owner);
+      check(!confirm.confirm("BUY:1:10000", 0));
+      check(!confirm.confirm("BUY:1:10000", 100_000_000L));
+      check(confirm.confirm("BUY:1:10000", 600_000_000L));
+      check(!confirm.confirm("BUY:1:10000", 700_000_000L));
+      check(!confirm.confirm("SELL:1:10000", 1_400_000_000L));
+      check(!confirm.confirm("SELL:2:10000", 2_100_000_000L));
+      check(!confirm.confirm("SELL:2:10001", 2_800_000_000L));
+      check(!confirm.confirm("SELL:2:10001", 7_800_000_000L));
+      check(confirm.confirm("SELL:2:10001", 8_400_000_000L));
+      check(!confirm.confirm("BUY:1:10000", 9_000_000_000L));
+      confirm.cancelConfirmation();
+      check(!confirm.confirm("BUY:1:10000", 9_800_000_000L));
+      check(confirm.beginRefresh());
+      check(!confirm.confirm("BUY:1:10000", 11_000_000_000L));
       System.out.println("SHOP_VIEW_STATE_SELF_TEST_PASS (" + checks + " checks)");
    }
 }
