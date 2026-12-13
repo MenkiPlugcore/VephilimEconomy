@@ -38,8 +38,20 @@ public final class ReceiptFeedSelfTest {
         check(bounded.poll(NOW.plusSeconds(30))==null);
         check("256".equals(bounded.query(Map.of("operation","status"),NOW).get("delivery-missed")));
         var cache=new ReceiptFeed(); var first=receipt("BUY",NOW); cache.offer(first,NOW); cache.poll(NOW);
-        for(int i=0;i<ReceiptFeed.CACHE_LIMIT;i++) { if(!cache.offer(receipt("SELL",NOW),NOW)) throw new AssertionError(); cache.poll(NOW); }
-        check("NOT_FOUND".equals(cache.query(request(first.transaction()),NOW).get("state")));
+        for(int i=1;i<ReceiptFeed.CACHE_LIMIT;i++) { if(!cache.offer(receipt("SELL",NOW),NOW)) throw new AssertionError(); cache.poll(NOW); }
+        check(!cache.offer(receipt("SELL",NOW),NOW));
+        check("COMMITTED".equals(cache.query(request(first.transaction()),NOW).get("state")));
+        check(!cache.offer(first,NOW));
+        var afterExpiry=receipt("SELL",NOW.plusSeconds(30));
+        check(cache.offer(afterExpiry,NOW.plusSeconds(30)));
+        check("NOT_FOUND".equals(cache.query(request(first.transaction()),NOW.plusSeconds(30)).get("state")));
+        check(cache.poll(NOW.plusSeconds(30))==afterExpiry);
+        var revoked=new ReceiptFeed(); var pending=receipt("BUY",NOW);
+        check(revoked.offer(pending,NOW)); revoked.invalidate();
+        check("NOT_FOUND".equals(revoked.query(request(pending.transaction()),NOW).get("state")));
+        check(revoked.poll(NOW)==null);
+        check("1".equals(revoked.query(Map.of("operation","status"),NOW).get("delivery-missed")));
+        var next=receipt("BUY",NOW); check(revoked.offer(next,NOW)); check(revoked.poll(NOW)==next);
         var wrongThread=new AtomicBoolean(); Thread worker=new Thread(()->{try{feed.poll(NOW);}catch(IllegalStateException expected){wrongThread.set(true);}});
         worker.start(); worker.join(); check(wrongThread.get());
         feed.close(); check(!feed.offer(receipt("BUY",NOW),NOW)); check(feed.poll(NOW)==null);
