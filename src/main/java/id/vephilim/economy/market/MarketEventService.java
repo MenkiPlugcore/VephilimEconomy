@@ -92,14 +92,14 @@ public final class MarketEventService {
          String shopId = normalizeScope(rawShopId);
          String listingId = normalizeScope(rawListingId);
          Instant instant = now == null ? Instant.now() : now;
-         double multiplier = 1.0;
+         List<Double> factors = new ArrayList<>();
          int active = 0;
          List<String> ids = new ArrayList<>();
 
          for (MarketEventService.MarketEvent event : this.events.values()) {
             if (event.activeAt(instant) && event.matches(shopId, listingId)) {
                double factor = type == TransactionType.BUY ? event.buyMultiplier() : event.sellMultiplier();
-               multiplier *= factor;
+               factors.add(factor);
                active++;
                ids.add(event.id());
             }
@@ -108,11 +108,23 @@ public final class MarketEventService {
          if (active == 0) {
             return MarketEventService.Modifier.identity();
          } else {
-            multiplier = clamp(multiplier, 0.25, 4.0);
+            double multiplier = MarketEventRules.combinedMultiplier(factors);
             return new MarketEventService.Modifier(multiplier, active, List.copyOf(ids));
          }
       } else {
          return MarketEventService.Modifier.identity();
+      }
+   }
+
+   /** Apply only durable expiry evidence for identical runtime events; never import external edits. */
+   public synchronized void applyRecordedExpiry(List<MarketEvent> evidence) {
+      for (MarketEvent recorded : evidence) {
+         MarketEvent current = this.events.get(recorded.id());
+         if (current == null || current.expiryRecordedAt() != null || recorded.expiryRecordedAt() == null) continue;
+         MarketEvent marked = new MarketEvent(current.id(), current.type(), current.enabled(), current.shopId(),
+            current.listingId(), current.buyMultiplier(), current.sellMultiplier(), current.startsAt(), current.endsAt(),
+            current.createdBy(), current.announcement(), recorded.expiryRecordedAt());
+         if (marked.equals(recorded)) this.events.put(current.id(), marked);
       }
    }
 
@@ -523,7 +535,9 @@ public final class MarketEventService {
          throw new IOException("market-events.yml schema tidak didukung");
       } else {
          ConfigurationSection events = yaml.getConfigurationSection("events");
+         if (events == null && yaml.contains("events")) throw new IOException("Invalid events section");
          if (events != null) {
+            java.util.Set<String> ids = new java.util.HashSet<>();
             for (String rawId : events.getKeys(false)) {
                String id;
                try {
@@ -532,6 +546,7 @@ public final class MarketEventService {
                   throw new IOException(var6.getMessage(), var6);
                }
 
+               if (!ids.add(id)) throw new IOException("Duplicate normalized market event ID: " + id);
                ConfigurationSection section = events.getConfigurationSection(rawId);
                if (section == null) {
                   throw new IOException("Event section invalid: " + id);
@@ -696,11 +711,11 @@ public final class MarketEventService {
       Instant expiryRecordedAt
    ) {
       public boolean activeAt(Instant now) {
-         return this.enabled && !now.isBefore(this.startsAt) && now.isBefore(this.endsAt);
+         return MarketEventRules.active(this.enabled, this.startsAt, this.endsAt, this.expiryRecordedAt, now);
       }
 
       public boolean naturallyExpiredAt(Instant now) {
-         return this.enabled && !now.isBefore(this.endsAt);
+         return MarketEventRules.expired(this.enabled, this.endsAt, this.expiryRecordedAt, now);
       }
 
       public boolean matches(String shop, String listing) {
