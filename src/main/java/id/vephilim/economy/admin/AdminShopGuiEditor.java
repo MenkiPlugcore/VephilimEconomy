@@ -108,7 +108,7 @@ public final class AdminShopGuiEditor implements Listener {
       if (slot < 0 || slot >= top.getSize()) return;
       // Inventory transitions are unsafe inside InventoryClickEvent; recheck the exact view next tick.
       Bukkit.getScheduler().runTask(this.plugin, () -> {
-         if (!player.isOnline() || player.getOpenInventory().getTopInventory() != top) return;
+         if (!AdminInputRules.current(holder, player.getOpenInventory().getTopInventory().getHolder(), player.isOnline())) return;
          if (holder instanceof DashboardHolder dashboard && this.canOpen(player)) {
             this.handleDashboardClick(player, dashboard, slot);
          } else if (holder instanceof EditorHolder editor && this.canOpen(player)) {
@@ -169,12 +169,12 @@ public final class AdminShopGuiEditor implements Listener {
          String message = event.getMessage();
          Bukkit.getScheduler().runTask(this.plugin, () -> {
             Player player = event.getPlayer();
-            if (this.categoryStates.get(playerId) != expected) return;
+            if (!AdminInputRules.current(expected, this.categoryStates.get(playerId), player.isOnline())) return;
             if (!player.isOnline() || !this.canCreate(player)) {
                this.categoryStates.remove(playerId, expected);
                return;
             }
-            if (System.nanoTime() - expected.started >= 120_000_000_000L) {
+            if (AdminInputRules.expired(expected.started, System.nanoTime())) {
                this.categoryStates.remove(playerId, expected);
                player.sendMessage(Component.text("[CVE Shop] Input kedaluwarsa. Buka editor kembali.", NamedTextColor.YELLOW));
                return;
@@ -420,11 +420,7 @@ public final class AdminShopGuiEditor implements Listener {
                ShopAdminService.Result result = service.createShop(player.getName(), holder.shopId, holder.displayName, size);
                player.sendMessage(Component.text("[CVE Shop] " + result.message(), result.success() ? NamedTextColor.GREEN : NamedTextColor.RED));
                if (result.success()) {
-                  Bukkit.getScheduler().runTask(this.plugin, () -> {
-                     if (player.isOnline()) {
-                        this.openEditor(player, holder.shopId, 0);
-                     }
-                  });
+                  this.openEditor(player, holder.shopId, 0);
                }
             }
          }
@@ -467,11 +463,7 @@ public final class AdminShopGuiEditor implements Listener {
             player.sendMessage(Component.text("[CVE Shop] " + result.message(), result.success() ? NamedTextColor.GREEN : NamedTextColor.RED));
             if (result.success()) {
                this.pendingNpcBind.remove(player.getUniqueId());
-               Bukkit.getScheduler().runTask(this.plugin, () -> {
-                  if (player.isOnline()) {
-                     this.openEditor(player, shop.id(), 0);
-                  }
-               });
+               this.openEditor(player, shop.id(), 0);
             }
          }
       } else {
@@ -528,7 +520,7 @@ public final class AdminShopGuiEditor implements Listener {
    private void handleWizardClick(Player player, AdminShopGuiEditor.WizardHolder holder, int rawSlot, ClickType click) {
       AdminShopGuiEditor.WizardState state = this.wizardStates.get(player.getUniqueId());
       if (state != null && state.shopId.equals(holder.shopId) && state.listingId.equals(holder.listingId)) {
-         double step = click.isShiftClick() ? 10.0 : 1.0;
+         double step = AdminInputRules.priceStep(click.isRightClick(), click.isShiftClick());
          switch (rawSlot) {
             case 10:
                state.mode = nextMode(state.mode);
@@ -610,11 +602,7 @@ public final class AdminShopGuiEditor implements Listener {
             player.sendMessage(Component.text("[CVE Shop] " + result.message(), result.success() ? NamedTextColor.GREEN : NamedTextColor.RED));
             if (result.success()) {
                this.wizardStates.remove(player.getUniqueId());
-               Bukkit.getScheduler().runTask(this.plugin, () -> {
-                  if (player.isOnline()) {
-                     this.openEditor(player, state.shopId, 0);
-                  }
-               });
+               this.openEditor(player, state.shopId, 0);
             }
          }
       }
@@ -746,12 +734,12 @@ public final class AdminShopGuiEditor implements Listener {
       preview.setItemMeta(previewMeta);
       inventory.setItem(4, preview);
       inventory.setItem(10, button(Material.COMPARATOR, "Mode: " + state.mode, "Klik untuk cycle BUY -> SELL -> BUY_SELL"));
-      inventory.setItem(11, button(Material.RED_DYE, "BUY -", "Klik: -1", "Shift+klik: -10"));
+      inventory.setItem(11, button(Material.RED_DYE, "BUY -", "Kiri: -1 | Shift+kiri: -10", "Kanan: -100 | Shift+kanan: -1000"));
       inventory.setItem(12, button(Material.GOLD_INGOT, "BUY Price: " + format(state.buyPrice), state.mode.canBuy() ? "Aktif" : "Tidak dipakai pada mode ini"));
-      inventory.setItem(13, button(Material.LIME_DYE, "BUY +", "Klik: +1", "Shift+klik: +10"));
-      inventory.setItem(14, button(Material.RED_DYE, "SELL -", "Klik: -1", "Shift+klik: -10"));
+      inventory.setItem(13, button(Material.LIME_DYE, "BUY +", "Kiri: +1 | Shift+kiri: +10", "Kanan: +100 | Shift+kanan: +1000"));
+      inventory.setItem(14, button(Material.RED_DYE, "SELL -", "Kiri: -1 | Shift+kiri: -10", "Kanan: -100 | Shift+kanan: -1000"));
       inventory.setItem(15, button(Material.EMERALD, "SELL Price: " + format(state.sellPrice), state.mode.canSell() ? "Aktif" : "Tidak dipakai pada mode ini"));
-      inventory.setItem(16, button(Material.LIME_DYE, "SELL +", "Klik: +1", "Shift+klik: +10"));
+      inventory.setItem(16, button(Material.LIME_DYE, "SELL +", "Kiri: +1 | Shift+kiri: +10", "Kanan: +100 | Shift+kanan: +1000"));
       inventory.setItem(
          18, button(Material.CHEST, "Initial Stock: " + state.initialStock, state.mode.canBuy() ? "Klik untuk cycle preset" : "SELL-only selalu mulai dari 0")
       );
