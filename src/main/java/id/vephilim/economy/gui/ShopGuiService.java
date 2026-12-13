@@ -81,8 +81,8 @@ public final class ShopGuiService {
       meta.displayName(this.miniMessage.deserialize("<white><bold>" + escapeMini(prettyName(listing.material().name())) + "</bold></white>"));
       List<Component> lore = new ArrayList<>();
       int stock = this.stocks.getStock(shop.id(), listing.id());
-      DynamicPricingService.PriceQuote buyQuote = this.pricing == null ? null : this.pricing.quote(shop, listing, stock, TransactionType.BUY);
-      DynamicPricingService.PriceQuote sellQuote = this.pricing == null ? null : this.pricing.quote(shop, listing, stock, TransactionType.SELL);
+      DynamicPricingService.PriceQuote buyQuote = this.pricing == null || !listing.mode().canBuy() ? null : this.pricing.quote(shop, listing, stock, TransactionType.BUY);
+      DynamicPricingService.PriceQuote sellQuote = this.pricing == null || !listing.mode().canSell() ? null : this.pricing.quote(shop, listing, stock, TransactionType.SELL);
       double marketBuyPrice = buyQuote == null ? listing.buyPrice() : buyQuote.effectivePrice();
       double personalDiscount = PlayerDiscountService.currentPercent(player.getUniqueId(), shop.id());
       double buyPrice = PlayerDiscountService.applyCurrentBuyDiscount(player.getUniqueId(), shop.id(), marketBuyPrice);
