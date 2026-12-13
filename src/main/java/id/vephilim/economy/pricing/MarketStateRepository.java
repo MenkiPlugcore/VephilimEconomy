@@ -69,39 +69,39 @@ public final class MarketStateRepository {
       long cooldownMillis,
       int minStockChangeToResample
    ) {
-      if (!this.healthy) {
-         return MarketStateRepository.Resolution.blocked(this.healthDetail);
-      } else if (MarketStateRules.validSample(shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis, 1L)) {
-         String key = key(shopId, listingId);
-         MarketStateRepository.Sample existing = this.samples.get(key);
-         boolean policyChanged = existing != null && !existing.fingerprint().equals(fingerprint);
-         if (existing == null || MarketStateRules.shouldResample(policyChanged, existing.sampledAtMillis(), nowMillis,
-            existing.sampledStock(), currentStock, cooldownMillis, minStockChangeToResample)) {
-            long nextCount = existing == null ? 1L : MarketStateRules.nextCount(existing.sampleCount());
-            MarketStateRepository.Sample candidate = new MarketStateRepository.Sample(
-               shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis, nextCount
-            );
-            Map<String, MarketStateRepository.Sample> candidateMap = new LinkedHashMap<>(this.samples);
-            candidateMap.put(key, candidate);
+      return this.resolveInternal(shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis,
+         cooldownMillis, minStockChangeToResample, true);
+   }
 
-            try {
-               this.persistSnapshot(candidateMap, true);
-               this.samples.clear();
-               this.samples.putAll(candidateMap);
-               return MarketStateRepository.Resolution.ok(
-                  candidate.multiplier(), candidate.sampledStock(), candidate.sampledAtMillis(), true, candidate.sampleCount()
-               );
-            } catch (IOException var22) {
-               this.block("market-state persistence failed: " + var22.getMessage());
-               return MarketStateRepository.Resolution.blocked(this.healthDetail);
-            }
-         } else {
-            return MarketStateRepository.Resolution.ok(
-               existing.multiplier(), existing.sampledStock(), existing.sampledAtMillis(), false, existing.sampleCount()
-            );
-         }
-      } else {
-         return MarketStateRepository.Resolution.blocked("invalid market sample input");
+   /** Read-only projection of the next quote, without publishing a sample or touching files. */
+   public synchronized Resolution preview(String shopId, String listingId, int currentStock, double desiredMultiplier,
+      String fingerprint, long nowMillis, long cooldownMillis, int minStockChangeToResample) {
+      return this.resolveInternal(shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis,
+         cooldownMillis, minStockChangeToResample, false);
+   }
+
+   private Resolution resolveInternal(String shopId, String listingId, int currentStock, double desiredMultiplier,
+      String fingerprint, long nowMillis, long cooldownMillis, int minStockChangeToResample, boolean persist) {
+      if (!this.healthy) return Resolution.blocked(this.healthDetail);
+      if (!MarketStateRules.validSample(shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis, 1L))
+         return Resolution.blocked("invalid market sample input");
+      String key = key(shopId, listingId);
+      Sample existing = this.samples.get(key);
+      Sample candidate = MarketStateRules.selectSample(existing, shopId, listingId, currentStock, desiredMultiplier,
+         fingerprint, nowMillis, cooldownMillis, minStockChangeToResample);
+      if (!persist || candidate == existing) {
+         return Resolution.ok(candidate.multiplier(), candidate.sampledStock(), candidate.sampledAtMillis(), false, candidate.sampleCount());
+      }
+      Map<String, Sample> candidateMap = new LinkedHashMap<>(this.samples);
+      candidateMap.put(key, candidate);
+      try {
+         this.persistSnapshot(candidateMap, true);
+         this.samples.clear();
+         this.samples.putAll(candidateMap);
+         return Resolution.ok(candidate.multiplier(), candidate.sampledStock(), candidate.sampledAtMillis(), true, candidate.sampleCount());
+      } catch (IOException failure) {
+         this.block("market-state persistence failed: " + failure.getMessage());
+         return Resolution.blocked(this.healthDetail);
       }
    }
 
