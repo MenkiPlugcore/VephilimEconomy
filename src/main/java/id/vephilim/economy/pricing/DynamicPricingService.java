@@ -53,6 +53,7 @@ public final class DynamicPricingService {
          throw new IOException("Invalid YAML in pricing.yml: " + var15.getMessage(), var15);
       }
 
+      PricingAdminService.validate(yaml);
       int schema = yaml.getInt("meta.schema", -1);
       if (schema != 1) {
          throw new IOException("pricing.yml schema tidak didukung: v" + schema + " (expected v1)");
