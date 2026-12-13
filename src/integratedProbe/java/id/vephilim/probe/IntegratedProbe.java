@@ -53,11 +53,11 @@ public final class IntegratedProbe extends JavaPlugin {
             report.setProperty("server",Bukkit.getVersion());
             host=Bukkit.getPluginManager().getPlugin("VephilimEconomy");
             require(host!=null && host.isEnabled(),"candidate_enabled");
-            require("1.2.0-RC5".equals(host.getPluginMeta().getVersion()),"candidate_version");
+            require("1.2.0-RC9".equals(host.getPluginMeta().getVersion()),"candidate_version");
             require(Bukkit.getPluginManager().getPlugin("CdrVephilimEconomy")==null,"legacy_absent");
             professions=Bukkit.getPluginManager().getPlugin("VephilimProfessions");
             require(professions!=null && professions.isEnabled(),"professions_enabled");
-            require("0.1.0-RC3.3.1".equals(professions.getPluginMeta().getVersion()),"professions_version");
+            require("0.1.0-RC3.5".equals(professions.getPluginMeta().getVersion()),"professions_version");
             require(Bukkit.getOnlinePlayers().isEmpty(),"no_players");
             for(String dependency:List.of("Vault","Citizens")) {
                 Plugin p=Bukkit.getPluginManager().getPlugin(dependency);
