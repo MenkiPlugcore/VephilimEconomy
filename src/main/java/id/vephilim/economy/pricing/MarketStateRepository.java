@@ -4,6 +4,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.LinkedHashMap;
@@ -34,7 +35,14 @@ public final class MarketStateRepository {
       this.samples.clear();
       this.healthy = true;
       this.healthDetail = "OK";
-      if (!this.file.exists()) {
+      boolean primary = Files.exists(this.file.toPath(), LinkOption.NOFOLLOW_LINKS);
+      boolean temporary = Files.exists(this.tempFile.toPath(), LinkOption.NOFOLLOW_LINKS);
+      boolean backup = Files.exists(this.backupFile.toPath(), LinkOption.NOFOLLOW_LINKS);
+      if (MarketStateRules.recoveryRequired(primary, temporary, backup)) {
+         this.block("interrupted or missing market-state snapshot; preserve primary/temp/backup and reconcile before reload");
+         return;
+      }
+      if (!primary) {
          try {
             this.persistSnapshot(Map.of(), false);
             this.logger.info("Initialized durable market-state.yml schema v1.");
@@ -43,29 +51,7 @@ public final class MarketStateRepository {
          }
       } else {
          try {
-            YamlConfiguration yaml = loadStrict(this.file);
-            int schema = yaml.getInt("meta.schema", -1);
-            if (schema != 1) {
-               throw new IOException("unsupported market-state schema v" + schema + " (expected v1)");
-            }
-
-            ConfigurationSection shops = yaml.getConfigurationSection("states");
-            if (shops != null) {
-               for (String shopId : shops.getKeys(false)) {
-                  ConfigurationSection listings = shops.getConfigurationSection(shopId);
-                  if (listings != null) {
-                     for (String listingId : listings.getKeys(false)) {
-                        ConfigurationSection section = listings.getConfigurationSection(listingId);
-                        if (section != null) {
-                           MarketStateRepository.Sample sample = this.parseSample(shopId, listingId, section);
-                           this.samples.put(key(shopId, listingId), sample);
-                        }
-                     }
-                  }
-               }
-            }
-
-            Files.deleteIfExists(this.tempFile.toPath());
+            this.samples.putAll(this.readSnapshot(this.file));
             this.logger.info("Loaded durable market state: samples=" + this.samples.size() + ".");
          } catch (Exception var12) {
             this.block("market-state.yml invalid: " + var12.getMessage());
@@ -85,14 +71,13 @@ public final class MarketStateRepository {
    ) {
       if (!this.healthy) {
          return MarketStateRepository.Resolution.blocked(this.healthDetail);
-      } else if (Double.isFinite(desiredMultiplier) && !(desiredMultiplier <= 0.0)) {
+      } else if (MarketStateRules.validSample(shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis, 1L)) {
          String key = key(shopId, listingId);
          MarketStateRepository.Sample existing = this.samples.get(key);
          boolean policyChanged = existing != null && !existing.fingerprint().equals(fingerprint);
-         boolean cooldownElapsed = existing == null || nowMillis - existing.sampledAtMillis() >= Math.max(0L, cooldownMillis);
-         boolean stockMoved = existing == null || Math.abs((long)currentStock - existing.sampledStock()) >= Math.max(1, minStockChangeToResample);
-         if (existing == null || policyChanged || cooldownElapsed && stockMoved) {
-            long nextCount = existing == null ? 1L : Math.max(1L, existing.sampleCount() + 1L);
+         if (existing == null || MarketStateRules.shouldResample(policyChanged, existing.sampledAtMillis(), nowMillis,
+            existing.sampledStock(), currentStock, cooldownMillis, minStockChangeToResample)) {
+            long nextCount = existing == null ? 1L : MarketStateRules.nextCount(existing.sampleCount());
             MarketStateRepository.Sample candidate = new MarketStateRepository.Sample(
                shopId, listingId, currentStock, desiredMultiplier, fingerprint, nowMillis, nextCount
             );
@@ -116,7 +101,7 @@ public final class MarketStateRepository {
             );
          }
       } else {
-         return MarketStateRepository.Resolution.blocked("desired multiplier is invalid");
+         return MarketStateRepository.Resolution.blocked("invalid market sample input");
       }
    }
 
@@ -140,25 +125,44 @@ public final class MarketStateRepository {
       return this.samples.get(key(shopId, listingId));
    }
 
-   private MarketStateRepository.Sample parseSample(String shopId, String listingId, ConfigurationSection section) throws IOException {
-      int sampledStock = section.getInt("sampled-stock", -1);
-      double multiplier = section.getDouble("multiplier", Double.NaN);
-      String fingerprint = section.getString("fingerprint", "");
-      long sampledAt = section.getLong("sampled-at-epoch-ms", -1L);
-      long sampleCount = section.getLong("sample-count", 0L);
-      if (sampledStock < 0) {
-         throw new IOException("negative sampled stock for " + shopId + "/" + listingId);
-      } else if (!Double.isFinite(multiplier) || multiplier <= 0.0 || multiplier > 10.0) {
-         throw new IOException("invalid multiplier for " + shopId + "/" + listingId);
-      } else if (fingerprint == null || fingerprint.isBlank()) {
-         throw new IOException("missing policy fingerprint for " + shopId + "/" + listingId);
-      } else if (sampledAt < 0L) {
-         throw new IOException("invalid sampled-at timestamp for " + shopId + "/" + listingId);
-      } else if (sampleCount < 1L) {
-         throw new IOException("invalid sample-count for " + shopId + "/" + listingId);
-      } else {
-         return new MarketStateRepository.Sample(shopId, listingId, sampledStock, multiplier, fingerprint, sampledAt, sampleCount);
+   private Map<String, Sample> readSnapshot(File source) throws IOException {
+      if (!Files.isRegularFile(source.toPath(), LinkOption.NOFOLLOW_LINKS)) throw new IOException("not a regular market-state file");
+      YamlConfiguration yaml = loadStrict(source);
+      if (!MarketStateRules.integral(yaml.get("meta.schema")) || yaml.getLong("meta.schema") != SCHEMA_VERSION)
+         throw new IOException("unsupported market-state schema");
+      Map<String, Sample> parsed = new LinkedHashMap<>();
+      ConfigurationSection shops = yaml.getConfigurationSection("states");
+      if (shops == null && yaml.contains("states")) throw new IOException("invalid states section");
+      if (shops == null) return parsed;
+      for (String shopId : shops.getKeys(false)) {
+         ConfigurationSection listings = shops.getConfigurationSection(shopId);
+         if (listings == null || !MarketStateRules.validId(shopId)) throw new IOException("invalid market shop " + shopId);
+         for (String listingId : listings.getKeys(false)) {
+            ConfigurationSection section = listings.getConfigurationSection(listingId);
+            if (section == null) throw new IOException("invalid market listing " + shopId + "/" + listingId);
+            Sample sample = this.parseSample(shopId, listingId, section);
+            parsed.put(key(shopId, listingId), sample);
+         }
       }
+      return parsed;
+   }
+
+   private Sample parseSample(String shopId, String listingId, ConfigurationSection section) throws IOException {
+      Object stock = section.get("sampled-stock");
+      Object multiplier = section.get("multiplier");
+      Object fingerprint = section.get("fingerprint");
+      Object at = section.get("sampled-at-epoch-ms");
+      Object count = section.get("sample-count");
+      if (!MarketStateRules.integral(stock) || !MarketStateRules.integral(at) || !MarketStateRules.integral(count)
+         || !(multiplier instanceof Number m) || !(fingerprint instanceof String fp))
+         throw new IOException("invalid sample field type for " + shopId + "/" + listingId);
+      long stockValue = ((Number) stock).longValue();
+      long timestamp = ((Number) at).longValue();
+      long samples = ((Number) count).longValue();
+      if (stockValue < 0 || stockValue > Integer.MAX_VALUE
+         || !MarketStateRules.validSample(shopId, listingId, (int) stockValue, m.doubleValue(), fp, timestamp, samples))
+         throw new IOException("invalid sample values for " + shopId + "/" + listingId);
+      return new Sample(shopId, listingId, (int) stockValue, m.doubleValue(), fp, timestamp, samples);
    }
 
    private void persistSnapshot(Map<String, MarketStateRepository.Sample> snapshot, boolean createBackup) throws IOException {
@@ -179,9 +183,11 @@ public final class MarketStateRepository {
             yaml.set(path + ".sample-count", sample.sampleCount());
          }
 
+         if (Files.exists(this.tempFile.toPath(), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("existing market-state temp evidence; reconcile before writing");
          yaml.save(this.tempFile);
-         YamlConfiguration verified = loadStrict(this.tempFile);
-         if (verified.getInt("meta.schema", -1) != 1) {
+         Map<String, Sample> verified = this.readSnapshot(this.tempFile);
+         if (!verified.equals(snapshot)) {
             throw new IOException("temporary market-state verification failed");
          } else {
             if (createBackup && this.file.exists()) {
