@@ -106,7 +106,8 @@ def run(a):
     def save():path.write_text(json.dumps(evidence,indent=2,sort_keys=True)+"\n")
     save()
     print("CONNECT: 127.0.0.1:"+str(bindport)+" (local offline fixture only)",flush=True)
-    print("Follow docs/INTEGRATED-RUNTIME-RC5.3B2.md exactly; do not trade before baseline. Use console stop at end.",flush=True)
+    guide=getattr(a,"guide","docs/INTEGRATED-RUNTIME-RC5.3B2.md")
+    print("Follow "+guide+" exactly; do not trade before baseline. Use console stop at end.",flush=True)
     try:
         result=subprocess.run([java,"-Xms512M","-Xmx2048M","-Dvephilim.trade.nonce="+nonce,
             "-Dvephilim.trade.player="+a.player,"-Dvephilim.trade.provider="+owner,"-jar","paper.jar","nogui"],cwd=work,env=safe_env())
@@ -144,6 +145,7 @@ def run(a):
         evidence.update(status="FAIL",failure=str(e));raise
     finally:
         save();print("EVIDENCE: "+str(path));print("EVIDENCE SHA256="+digest(path))
+    return path
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--target",type=Path,required=True);p.add_argument("--inputs",type=Path,required=True)
