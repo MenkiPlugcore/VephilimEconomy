@@ -505,6 +505,7 @@ public final class VephilimEconomy extends AruPlugin {
          if (!archive.success()) {
             return new VephilimEconomy.ReloadResult(false, archive.message());
          } else {
+            if (this.receipts != null) this.receipts.invalidate();
             RuntimeSafetyState.UnlockResult unlock = this.safetyState.unlock(actor);
             if (!unlock.success()) {
                return new VephilimEconomy.ReloadResult(false, unlock.message());
