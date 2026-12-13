@@ -6,7 +6,7 @@ plugins {
     id("com.gradleup.shadow") version "8.3.6"
 }
 group = "id.vephilim"
-version = "1.2.0-RC5"
+version = "1.2.0-RC6"
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(21)) }
 repositories {
     exclusiveContent {
@@ -75,7 +75,8 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
             val names = zip.entries().asSequence().map { it.name }.toList()
             val actual = names.filter { it.startsWith("id/vephilim/economy/") && !it.startsWith("id/vephilim/economy/libs/") && it.endsWith(".class") }.toSet()
             val expectedRc2 = expected + setOf("id/vephilim/economy/LegacyDataMigration.class", "id/vephilim/economy/transaction/CommittedReceipt.class", "id/vephilim/economy/transaction/ReceiptFeed.class", "id/vephilim/economy/transaction/TransactionGate.class", "id/vephilim/economy/transaction/JournalEvidence.class")
-            check(actual == expectedRc2) { "Recovery class inventory changed; missing=${expectedRc2-actual}; extra=${actual-expectedRc2}" }
+            val expectedRc6 = expectedRc2 + "id/vephilim/economy/gui/ShopViewState.class"
+            check(actual == expectedRc6) { "Class inventory changed; missing=${expectedRc6-actual}; extra=${actual-expectedRc6}" }
             check(names.none { it.startsWith("id/cdr/vephilimeconomy/") }) { "Legacy package leaked" }
             for (line in file("recovery-resource-sha256.txt").readLines().filter { it.isNotBlank() }) {
                 val (hash, name) = line.split("  ", limit=2)
@@ -84,7 +85,7 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
                 val bytes = zip.getInputStream(entry).use { it.readBytes() }
                 if (name == "plugin.yml") {
                     check(bytes.contentEquals(file("src/main/resources/plugin.yml").readBytes())) { "Plugin descriptor mismatch" }
-                    check(bytes.toString(Charsets.UTF_8).lineSequence().any { it == "version: '1.2.0-RC5'" }) { "Wrong plugin version" }
+                    check(bytes.toString(Charsets.UTF_8).lineSequence().any { it == "version: '1.2.0-RC6'" }) { "Wrong plugin version" }
                 } else check(sha256(bytes) == hash) { "Resource mismatch: $name" }
             }
             for (name in listOf("paper/AruPlugin.class", "AruRuntime.class", "BridgeV1.class")) {
@@ -150,3 +151,10 @@ tasks.register<Jar>("tradeProbeJar") {
     archiveVersion.set("1")
     archiveClassifier.set("")
 }
+
+val verifyShopViewState = tasks.register<JavaExec>("verifyShopViewState") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("id.vephilim.economy.gui.ShopViewStateSelfTest")
+}
+tasks.check { dependsOn(verifyShopViewState) }
