@@ -22,6 +22,14 @@ final class MarketStateRules {
          && multiplier > 0.0 && multiplier <= 10.0 && fingerprint != null && FINGERPRINT.matcher(fingerprint).matches()
          && at >= 0 && count >= 1;
    }
+   static MarketStateRepository.Sample selectSample(MarketStateRepository.Sample existing, String shop, String listing,
+      int stock, double multiplier, String fingerprint, long now, long cooldown, int delta) {
+      if (existing != null && !shouldResample(!existing.fingerprint().equals(fingerprint), existing.sampledAtMillis(),
+         now, existing.sampledStock(), stock, cooldown, delta)) return existing;
+      return new MarketStateRepository.Sample(shop, listing, stock, multiplier, fingerprint, now,
+         existing == null ? 1L : nextCount(existing.sampleCount()));
+   }
+
    static long nextCount(long count) {
       return count == Long.MAX_VALUE ? count : Math.max(1L, count + 1L);
    }
