@@ -1,4 +1,4 @@
-# 1.2.0-RC6 — NPC Commerce (batches 1–3)
+# 1.2.0-RC6 — NPC Commerce (batches 1–4)
 
 Development candidate only; not production approved.
 
@@ -20,3 +20,9 @@ Build with `gradle --no-daemon clean build` in the separate RC6 worktree. Expect
 Batch 2 operator build reported 90 assertions/scenarios passed, JAR SHA256 3eecb4fe579ba180473185a668de31c0185d643834933c1d34d8310efc31e981. No runtime approval.
 
 Admin editor: price buttons support left 1, shift-left 10, right 100 and shift-right 1000 increments. Deferred inventory actions check the current holder and permissions; unsupported click types are ignored. Pending chat and NPC binding are cancelled by player commands, and chat stages reject stale callbacks and expire after two minutes per stage. NPC binding rechecks permission and accepts main hand only. Added 13 pure admin input rule checks; expected aggregate 103 assertions/scenarios. This does not prove full governance or Paper runtime safety. Final runtime must cover admin permission revocation, rapid clicks, category creation, binding and cancellation.
+
+## Batch 4 — Notification finalization
+
+Batch 3 operator build reported 103 assertions/scenarios passed. JAR SHA256 2a89b8073a72431d8d00d4dd992556ce9254fb5cd28aeada553ac190fa0f061c. No runtime approval.
+
+NPC shop notifications retain existing configurable messages and MiniMessage formatting, with plain-text fallback on formatting or send exceptions. Notification failure cannot interrupt the normal post-trade churn/refresh path because result delivery occurs afterward. Warnings are limited to one per listener instance. Missing or disabled shops and outdated shop views have separate optional message keys (`messages.shop-unavailable`, `messages.shop-updated`). The exact legacy internal-error template that implied no loss is replaced at runtime with reconciliation guidance; other nonempty custom templates are preserved. No bundled config or transaction engine change. Added notification self-tests. Operator build and final Paper/Vault gameplay verification pending; pure tests do not exercise actual client delivery.
