@@ -10,6 +10,8 @@ import id.vephilim.economy.transaction.TransactionResult;
 import id.vephilim.economy.transaction.TransactionService;
 import id.vephilim.economy.transaction.TransactionType;
 import java.util.Locale;
+import java.util.function.Supplier;
+import net.kyori.adventure.text.Component;
 import net.citizensnpcs.api.CitizensAPI;
 import net.citizensnpcs.api.npc.NPC;
 import net.kyori.adventure.text.minimessage.MiniMessage;
@@ -34,6 +36,7 @@ public final class ShopGuiListener implements Listener {
    private final MiniMessage miniMessage = MiniMessage.miniMessage();
    private final int bulkAmount;
    private final double maxNpcDistanceSquared;
+   private boolean notificationWarningLogged;
 
    public ShopGuiListener(
       JavaPlugin plugin,
@@ -69,12 +72,13 @@ public final class ShopGuiListener implements Listener {
                if (!holder.state().isViewer(player.getUniqueId()) || holder.state().refreshPending()) return;
                if (shop == null || !shop.enabled()) {
                   this.closeIfCurrent(player, holder);
+                  this.sendConfigured(player, "messages.shop-unavailable", "<red>Toko tidak tersedia.</red>", "Toko tidak tersedia.");
                } else if (!holder.state().matches(shop)) {
-                  this.sendConfigured(player, "messages.price-changed", "<yellow>Toko telah diperbarui. Buka kembali menu pedagang.</yellow>");
                   this.closeIfCurrent(player, holder);
+                  this.sendConfigured(player, "messages.shop-updated", "<yellow>Toko telah diperbarui. Buka kembali menu pedagang.</yellow>", "Toko telah diperbarui. Buka kembali menu pedagang.");
                } else if (!this.isNearBoundNpc(player, shop)) {
                   this.closeIfCurrent(player, holder);
-                  this.sendConfigured(player, "messages.too-far", "<red>Kamu terlalu jauh dari pedagang.</red>");
+                  this.sendConfigured(player, "messages.too-far", "<red>Kamu terlalu jauh dari pedagang.</red>", "Kamu terlalu jauh dari pedagang.");
                } else {
                   ShopListing listing = shop.listingBySlot(event.getRawSlot());
                   if (listing == null) holder.state().cancelConfirmation();
@@ -104,22 +108,20 @@ public final class ShopGuiListener implements Listener {
                      ItemStack clicked = event.getCurrentItem();
                      double displayedPrice = this.gui.displayedPrice(clicked, type);
                      if (!Double.isFinite(displayedPrice)) {
-                        this.sendConfigured(player, "messages.price-changed", "<yellow>Harga pasar perlu diperbarui. Silakan klik lagi.</yellow>");
                         this.refreshOrClose(player, holder);
+                        this.sendConfigured(player, "messages.price-changed", "<yellow>Harga pasar perlu diperbarui. Silakan klik lagi.</yellow>", "Harga berubah. Silakan periksa harga terbaru.");
                      } else {
                         DynamicPricingService.ChurnDecision churn = this.gui.checkMarketChurn(player, shop, listing, type);
                         if (!churn.allowed()) {
                            holder.state().cancelConfirmation();
                            long seconds = Math.max(1L, (churn.remainingMillis() + 999L) / 1000L);
-                           String message = this.plugin
-                              .getConfig()
+                           this.notifyPlayer(player, () -> this.plugin.getConfig()
                               .getString("messages.market-churn", "<yellow>Tunggu {seconds} detik sebelum membalik arah transaksi pada komoditas ini.</yellow>")
-                              .replace("{seconds}", Long.toString(seconds));
-                           this.sendRaw(player, message);
+                              .replace("{seconds}", Long.toString(seconds)),
+                              "Tunggu " + seconds + " detik sebelum membalik arah transaksi.");
                         } else {
                            if (!this.confirmTrade(player, holder, listing, type, amount, displayedPrice)) return;
                            TransactionResult result = this.transactions.execute(player, shop, listing, type, amount, displayedPrice);
-                           this.sendResult(player, listing, type, result);
                            if (result.failure() == TransactionFailure.SAFETY_STOP) {
                               this.closeIfCurrent(player, holder);
                            } else {
@@ -131,6 +133,7 @@ public final class ShopGuiListener implements Listener {
                                  this.refreshOrClose(player, holder);
                               }
                            }
+                           this.sendResult(player, listing, type, result);
                         }
                      }
                   }
@@ -160,13 +163,15 @@ public final class ShopGuiListener implements Listener {
       }
       String key = listing.id() + ":" + type.name() + ":" + amount + ":" + Double.toHexString(displayedPrice);
       if (holder.state().confirm(key, System.nanoTime())) return true;
-      String message = this.plugin.getConfig().getString("messages.confirm-large-trade",
+      String action = type == TransactionType.BUY ? "beli" : "jual";
+      String item = prettyName(listing.material());
+      this.notifyPlayer(player, () -> this.plugin.getConfig().getString("messages.confirm-large-trade",
          "<yellow>Konfirmasi {action} {amount}x {item} — total <gold>{total}</gold>. Tunggu sebentar, lalu ulangi klik yang sama dalam 5 detik.</yellow>")
-         .replace("{action}", type == TransactionType.BUY ? "beli" : "jual")
+         .replace("{action}", action)
          .replace("{amount}", Integer.toString(amount))
-         .replace("{item}", prettyName(listing.material()))
-         .replace("{total}", escapeMini(this.economy.format(total)));
-      this.sendRaw(player, message);
+         .replace("{item}", item)
+         .replace("{total}", escapeMini(this.economy.format(total))),
+         "Konfirmasi " + action + " " + amount + "x " + item + " — total " + total + ". Tunggu sebentar, lalu ulangi klik yang sama dalam 5 detik.");
       return false;
    }
 
@@ -213,29 +218,40 @@ public final class ShopGuiListener implements Listener {
    }
 
    private void sendResult(Player player, ShopListing listing, TransactionType type, TransactionResult result) {
-      String message;
       if (result.success()) {
-         String key = type == TransactionType.BUY ? "messages.buy-success" : "messages.sell-success";
-         message = this.plugin
-            .getConfig()
-            .getString(key, "<green>Transaksi berhasil.</green>")
+         String item = prettyName(listing.material());
+         boolean buy = type == TransactionType.BUY;
+         this.notifyPlayer(player, () -> this.plugin.getConfig()
+            .getString(buy ? "messages.buy-success" : "messages.sell-success",
+               buy ? "<green>Membeli {amount}x {item} seharga {total}.</green>" : "<green>Menjual {amount}x {item} seharga {total}.</green>")
             .replace("{amount}", Integer.toString(result.amount()))
-            .replace("{item}", prettyName(listing.material()))
-            .replace("{total}", escapeMini(this.economy.format(result.total())));
+            .replace("{item}", item)
+            .replace("{total}", escapeMini(this.economy.format(result.total()))),
+            ShopNotifications.successText(buy, result.amount(), item, result.total()));
       } else {
-         message = this.plugin.getConfig().getString(messagePath(result.failure()), "<red>Transaksi tidak dapat dilakukan.</red>");
+         String fallback = ShopNotifications.failureText(result.failure());
+         this.notifyPlayer(player, () -> {
+            String configured = this.plugin.getConfig().getString(messagePath(result.failure()), fallback);
+            return ShopNotifications.normalizeFailure(configured, fallback);
+         }, fallback);
       }
-
-      this.sendRaw(player, message);
    }
 
-   private void sendConfigured(Player player, String path, String fallback) {
-      this.sendRaw(player, this.plugin.getConfig().getString(path, fallback));
+   private void sendConfigured(Player player, String path, String fallback, String plain) {
+      this.notifyPlayer(player, () -> this.plugin.getConfig().getString(path, fallback), plain);
    }
 
-   private void sendRaw(Player player, String message) {
-      String prefix = this.plugin.getConfig().getString("messages.prefix", "");
-      player.sendMessage(this.miniMessage.deserialize(prefix + message));
+   private void notifyPlayer(Player player, Supplier<String> template, String plain) {
+      boolean preferred = ShopNotifications.deliver(() -> {
+         String prefix = this.plugin.getConfig().getString("messages.prefix", "");
+         String message = template.get();
+         if (message == null || message.isBlank()) throw new IllegalArgumentException("Empty notification");
+         player.sendMessage(this.miniMessage.deserialize(prefix + message));
+      }, () -> player.sendMessage(Component.text("[Vephilim Economy] " + plain)));
+      if (!preferred && !this.notificationWarningLogged) {
+         this.notificationWarningLogged = true;
+         this.plugin.getLogger().warning("Shop notification fallback used; check message configuration and Vault formatter. Transaction outcome is unchanged.");
+      }
    }
 
    private static String messagePath(TransactionFailure failure) {
