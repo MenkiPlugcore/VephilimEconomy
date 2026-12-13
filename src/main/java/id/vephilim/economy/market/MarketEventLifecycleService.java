@@ -29,6 +29,8 @@ public final class MarketEventLifecycleService {
       try {
          this.events.load();
          MarketEventService.LifecycleResult result = this.events.processExpiredLifecycle();
+         var pricing = this.plugin.dynamicPricingService();
+         if (pricing != null) pricing.applyRecordedMarketExpiry(this.events.all());
          if (result.recorded() > 0) {
             this.plugin.getLogger().info("Market expiry lifecycle recorded=" + result.recorded() + ", broadcasts=" + result.broadcasts() + ".");
          }
