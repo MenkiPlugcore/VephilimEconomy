@@ -449,6 +449,14 @@ public final class VephilimEconomy extends AruPlugin {
       }
    }
 
+   /** Main-thread diagnostics read; never reconcile or write stock. */
+   public int runtimeStock(String shopId, String listingId) {
+      if (!org.bukkit.Bukkit.isPrimaryThread() || this.stockRepository == null || this.shopRegistry == null) return -1;
+      Shop shop = this.shopRegistry.findById(shopId).orElse(null);
+      if (shop == null || !shop.listings().containsKey(listingId)) return -1;
+      return this.stockRepository.getStock(shopId, listingId);
+   }
+
    public String pricingStatusSummary() {
       return this.dynamicPricingService == null
          ? "pricing runtime belum siap"
