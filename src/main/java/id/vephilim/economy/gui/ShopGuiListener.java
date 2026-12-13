@@ -62,10 +62,14 @@ public final class ShopGuiListener implements Listener {
          if (event.getWhoClicked() instanceof Player player) {
             if (event.getClickedInventory() != null && event.getClickedInventory() == top) {
                Shop shop = this.registry.findById(holder.shopId()).orElse(null);
+               if (!holder.state().isViewer(player.getUniqueId()) || holder.state().refreshPending()) return;
                if (shop == null || !shop.enabled()) {
-                  player.closeInventory();
+                  this.closeIfCurrent(player, holder);
+               } else if (!holder.state().matches(shop)) {
+                  this.sendConfigured(player, "messages.price-changed", "<yellow>Toko telah diperbarui. Buka kembali menu pedagang.</yellow>");
+                  this.closeIfCurrent(player, holder);
                } else if (!this.isNearBoundNpc(player, shop)) {
-                  player.closeInventory();
+                  this.closeIfCurrent(player, holder);
                   this.sendConfigured(player, "messages.too-far", "<red>Kamu terlalu jauh dari pedagang.</red>");
                } else {
                   ShopListing listing = shop.listingBySlot(event.getRawSlot());
@@ -95,7 +99,7 @@ public final class ShopGuiListener implements Listener {
                      double displayedPrice = this.gui.displayedPrice(clicked, type);
                      if (!Double.isFinite(displayedPrice)) {
                         this.sendConfigured(player, "messages.price-changed", "<yellow>Harga pasar perlu diperbarui. Silakan klik lagi.</yellow>");
-                        this.refreshOrClose(player, shop);
+                        this.refreshOrClose(player, holder);
                      } else {
                         DynamicPricingService.ChurnDecision churn = this.gui.checkMarketChurn(player, shop, listing, type);
                         if (!churn.allowed()) {
@@ -109,14 +113,14 @@ public final class ShopGuiListener implements Listener {
                            TransactionResult result = this.transactions.execute(player, shop, listing, type, amount, displayedPrice);
                            this.sendResult(player, listing, type, result);
                            if (result.failure() == TransactionFailure.SAFETY_STOP) {
-                              player.closeInventory();
+                              this.closeIfCurrent(player, holder);
                            } else {
                               if (result.success()) {
                                  this.gui.recordSuccessfulMarketTransaction(player, shop, listing, type);
                               }
 
                               if (result.success() || result.failure() == TransactionFailure.PRICE_CHANGED) {
-                                 this.refreshOrClose(player, shop);
+                                 this.refreshOrClose(player, holder);
                               }
                            }
                         }
@@ -136,11 +140,26 @@ public final class ShopGuiListener implements Listener {
       }
    }
 
-   private void refreshOrClose(Player player, Shop shop) {
+   private void closeIfCurrent(Player player, ShopInventoryHolder holder) {
+      if (!holder.state().beginRefresh()) return;
       this.plugin.getServer().getScheduler().runTask(this.plugin, () -> {
-         if (player.isOnline() && this.isNearBoundNpc(player, shop)) {
-            this.gui.open(player, shop);
-         } else if (player.isOnline()) {
+         if (this.isCurrentView(player, holder)) player.closeInventory();
+      });
+   }
+
+   private boolean isCurrentView(Player player, ShopInventoryHolder holder) {
+      return player.isOnline() && holder.state().isViewer(player.getUniqueId())
+         && player.getOpenInventory().getTopInventory().getHolder() == holder;
+   }
+
+   private void refreshOrClose(Player player, ShopInventoryHolder holder) {
+      if (!holder.state().beginRefresh()) return;
+      this.plugin.getServer().getScheduler().runTask(this.plugin, () -> {
+         if (!this.isCurrentView(player, holder)) return;
+         Shop current = this.registry.findById(holder.shopId()).orElse(null);
+         if (current != null && current.enabled() && holder.state().matches(current) && this.isNearBoundNpc(player, current)) {
+            this.gui.open(player, current);
+         } else {
             player.closeInventory();
          }
       });
