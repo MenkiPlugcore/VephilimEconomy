@@ -42,6 +42,13 @@ public final class MarketEventRulesSelfTest {
       check(MarketEventRules.expired(true,end,null,end));
       check(MarketEventRules.expired(true,end,recorded,start));
       check(!MarketEventRules.expired(false,end,recorded,end));
+      for (double factor : new double[]{0.25, 0.3, 1.0, 1.23456789, 3.0}) {
+         check(Double.compare(MarketEventRules.combinedMultiplier(List.of(factor)), factor) == 0);
+      }
+      boolean nullRejected = false;
+      try { MarketEventRules.combinedMultiplier(java.util.Arrays.asList((Double)null)); }
+      catch (IllegalArgumentException expected) { nullRejected = true; }
+      check(nullRejected);
       System.out.println("MARKET_EVENT_RULES_SELF_TEST_PASS (" + checks + " checks)");
    }
 }
