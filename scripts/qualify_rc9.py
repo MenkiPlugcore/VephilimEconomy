@@ -22,8 +22,13 @@ def descriptor(path, name, version):
     need(integrated.plugin_name(path) == name, "Plugin identity mismatch: " + str(path))
     with zipfile.ZipFile(path) as jar:
         text = jar.read("plugin.yml").decode("utf-8-sig")
-    versions = re.findall(r"(?m)^version:[ \t]*['\"]?([A-Za-z0-9_.-]+)['\"]?[ \t]*$", text)
-    need(versions == [version], "Plugin version mismatch: " + str(path))
+    # JAR resources can contain LF or CRLF depending on checkout settings.
+    lines = [line for line in text.splitlines() if line.startswith("version:")]
+    expected = re.escape(version)
+    pattern = r"version:[ \t]*(?:" + expected + r"|'"+expected+r"'|\""+expected+r"\")[ \t]*"
+    need(len(lines) == 1 and re.fullmatch(pattern, lines[0]) is not None,
+         "Plugin version mismatch: " + str(path) + "; expected=" + version
+         + "; descriptor=" + repr(lines)[:240])
 
 def inventory(a):
     paper, deps = integrated.inputs(a.inputs.resolve())
