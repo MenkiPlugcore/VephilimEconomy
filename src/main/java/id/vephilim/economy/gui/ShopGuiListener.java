@@ -125,10 +125,6 @@ public final class ShopGuiListener implements Listener {
                            if (result.failure() == TransactionFailure.SAFETY_STOP) {
                               this.closeIfCurrent(player, holder);
                            } else {
-                              if (result.success()) {
-                                 this.gui.recordSuccessfulMarketTransaction(player, shop, listing, type);
-                              }
-
                               if (result.success() || result.failure() == TransactionFailure.PRICE_CHANGED) {
                                  this.refreshOrClose(player, holder);
                               }
