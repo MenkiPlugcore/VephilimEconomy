@@ -115,10 +115,16 @@ public final class PricingAdminService {
             Shop shop = this.plugin.findRuntimeShop(shopId).orElse(null);
             ShopListing listing = shop == null ? null : shop.listings().get(listingId);
             if (pricing != null && listing != null) {
-               int stock = this.readPersistedStock(shopId, listingId);
-               DynamicPricingService.PriceQuote buy = pricing.quote(shop, listing, stock, TransactionType.BUY);
-               DynamicPricingService.PriceQuote sell = pricing.quote(shop, listing, stock, TransactionType.SELL);
-               lines.add("§7stock=§f" + stock + "/" + listing.maxStock() + " §7multiplier=§f" + buy.multiplier());
+               int stock = this.plugin.runtimeStock(shopId, listingId);
+               if (stock < 0) {
+                  lines.add("§eRuntime stock unavailable; no price preview.");
+                  return List.copyOf(lines);
+               }
+               DynamicPricingService.PriceQuote buy = pricing.previewQuote(shop, listing, stock, TransactionType.BUY);
+               DynamicPricingService.PriceQuote sell = pricing.previewQuote(shop, listing, stock, TransactionType.SELL);
+               lines.add("§7Read-only preview (not committed; excludes personal discounts).");
+               lines.add("§7stock=§f" + stock + "/" + listing.maxStock() + " §7BUY multiplier=§f" + buy.multiplier()
+                  + " §7SELL multiplier=§f" + sell.multiplier());
                lines.add(
                   "§7BUY base/effective=§f"
                      + listing.buyPrice()
@@ -153,12 +159,6 @@ public final class PricingAdminService {
       } catch (IOException var2) {
          return "INVALID(" + compact(var2.getMessage()) + ")";
       }
-   }
-
-   private int readPersistedStock(String shopId, String listingId) throws IOException {
-      File stockFile = new File(this.plugin.getDataFolder(), "stock.yml");
-      YamlConfiguration stock = loadStrict(stockFile);
-      return Math.max(0, stock.getInt("shops." + shopId + "." + listingId, 0));
    }
 
    private synchronized PricingAdminService.Result mutate(String actor, String action, String detail, PricingAdminService.Mutation mutation) {
