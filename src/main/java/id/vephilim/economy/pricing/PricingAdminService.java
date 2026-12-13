@@ -58,7 +58,7 @@ public final class PricingAdminService {
    public PricingAdminService.Result setListing(String actor, String rawShopId, String rawListingId, String rawField, String rawValue) {
       String shopId = normalizeId(rawShopId);
       String listingId = normalizeId(rawListingId);
-      if (!shopId.isBlank() && !listingId.isBlank()) {
+      if (PricingPolicyRules.validId(shopId) && PricingPolicyRules.validId(listingId)) {
          Shop shop = this.plugin.findRuntimeShop(shopId).orElse(null);
          ShopListing listing = shop == null ? null : shop.listings().get(listingId);
          if (listing == null) {
@@ -99,6 +99,9 @@ public final class PricingAdminService {
 
       try {
          YamlConfiguration yaml = loadStrict(this.file);
+         validate(yaml);
+         if (!PricingPolicyRules.validId(shopId) || !PricingPolicyRules.validId(listingId))
+            return List.of("§c[CVE Pricing] Shop/listing ID tidak valid.");
          String path = "shops." + shopId + "." + listingId;
          ConfigurationSection section = yaml.getConfigurationSection(path);
          if (section == null) {
@@ -170,10 +173,7 @@ public final class PricingAdminService {
          try {
             original = Files.readAllBytes(this.file.toPath());
             YamlConfiguration yaml = loadStrict(this.file);
-            if (yaml.getInt("meta.schema", -1) != 1) {
-               return this.reject(actor, action, detail, "schema pricing bukan v1");
-            }
-
+            validate(yaml);
             mutation.apply(yaml);
             yaml.set("meta.updated-at", Instant.now().toString());
             validate(yaml);
@@ -225,57 +225,68 @@ public final class PricingAdminService {
       return PricingAdminService.Result.fail(reason);
    }
 
-   private static void validate(YamlConfiguration yaml) throws IOException {
-      if (yaml.getInt("meta.schema", -1) != 1) {
-         throw new IOException("unsupported pricing schema");
-      } else {
-         int quoteCooldown = yaml.getInt("stability.quote-cooldown-seconds", 30);
-         int stockDelta = yaml.getInt("stability.min-stock-change-to-resample", 8);
-         int reversal = yaml.getInt("stability.reversal-cooldown-seconds", 15);
-         if (quoteCooldown < 1 || quoteCooldown > 3600) {
-            throw new IOException("quote-cooldown out of range");
-         } else if (stockDelta >= 1 && stockDelta <= 2304) {
-            if (reversal >= 0 && reversal <= 600) {
-               ConfigurationSection shops = yaml.getConfigurationSection("shops");
-               if (shops != null) {
-                  for (String shopId : shops.getKeys(false)) {
-                     ConfigurationSection listings = shops.getConfigurationSection(shopId);
-                     if (listings != null) {
-                        for (String listingId : listings.getKeys(false)) {
-                           ConfigurationSection section = listings.getConfigurationSection(listingId);
-                           if (section != null) {
-                              double target = section.getDouble("target-stock-ratio", 0.5);
-                              double sensitivity = section.getDouble("sensitivity", 0.5);
-                              double min = section.getDouble("min-multiplier", 0.75);
-                              double max = section.getDouble("max-multiplier", 1.5);
-                              if (Double.isFinite(target) && !(target < 0.05) && !(target > 0.95)) {
-                                 if (Double.isFinite(sensitivity) && !(sensitivity < 0.0) && !(sensitivity > 5.0)) {
-                                    if (Double.isFinite(min) && !(min <= 0.0) && !(min > 10.0)) {
-                                       if (Double.isFinite(max) && !(max <= 0.0) && !(max > 10.0) && !(max < min)) {
-                                          continue;
-                                       }
-
-                                       throw new IOException("invalid max multiplier for " + shopId + "/" + listingId);
-                                    }
-
-                                    throw new IOException("invalid min multiplier for " + shopId + "/" + listingId);
-                                 }
-
-                                 throw new IOException("invalid sensitivity for " + shopId + "/" + listingId);
-                              }
-
-                              throw new IOException("invalid target for " + shopId + "/" + listingId);
-                           }
-                        }
-                     }
-                  }
-               }
-            } else {
-               throw new IOException("reversal-cooldown out of range");
+   static void validate(YamlConfiguration yaml) throws IOException {
+      try {
+         if (PricingPolicyRules.integer(yaml.get("meta.schema"), -1, "meta.schema") != SCHEMA_VERSION)
+            throw new IllegalArgumentException("unsupported pricing schema");
+         PricingPolicyRules.bool(yaml.get("enabled"), false, "enabled");
+         requireSectionIfPresent(yaml, "stability");
+         int quote = PricingPolicyRules.integer(yaml.get("stability.quote-cooldown-seconds"), 30, "quote cooldown");
+         int delta = PricingPolicyRules.integer(yaml.get("stability.min-stock-change-to-resample"), 8, "stock delta");
+         int reversal = PricingPolicyRules.integer(yaml.get("stability.reversal-cooldown-seconds"), 15, "reversal cooldown");
+         if (!PricingPolicyRules.validStability(quote, delta, reversal))
+            throw new IllegalArgumentException("stability values out of range");
+         ConfigurationSection shops = requireSectionIfPresent(yaml, "shops");
+         if (shops == null) return;
+         for (String shopId : shops.getKeys(false)) {
+            if (!PricingPolicyRules.validId(shopId)) throw new IllegalArgumentException("noncanonical shop ID: " + shopId);
+            ConfigurationSection listings = requireSectionIfPresent(shops, shopId);
+            for (String listingId : listings.getKeys(false)) {
+               if (!PricingPolicyRules.validId(listingId)) throw new IllegalArgumentException("noncanonical listing ID: " + listingId);
+               ConfigurationSection section = requireSectionIfPresent(listings, listingId);
+               String scope = shopId + "/" + listingId;
+               PricingPolicyRules.bool(section.get("enabled"), false, scope + " enabled");
+               double target = PricingPolicyRules.number(section.get("target-stock-ratio"), 0.5, scope + " target");
+               double sensitivity = PricingPolicyRules.number(section.get("sensitivity"), 0.5, scope + " sensitivity");
+               double min = PricingPolicyRules.number(section.get("min-multiplier"), 0.75, scope + " min");
+               double max = PricingPolicyRules.number(section.get("max-multiplier"), 1.5, scope + " max");
+               if (!PricingPolicyRules.validPolicy(target, sensitivity, min, max))
+                  throw new IllegalArgumentException("invalid policy bounds: " + scope);
             }
-         } else {
-            throw new IOException("min-stock-change out of range");
          }
+      } catch (IllegalArgumentException invalid) {
+         throw new IOException("pricing.yml: " + invalid.getMessage(), invalid);
+      }
+   }
+
+   private static ConfigurationSection requireSectionIfPresent(ConfigurationSection parent, String path) {
+      ConfigurationSection section = parent.getConfigurationSection(path);
+      if (section == null && parent.contains(path))
+         throw new IllegalArgumentException("invalid section: " + path);
+      return section;
+   }
+
+   /** The manager guard must never use a silently defaulted invalid file. */
+   public boolean managerPolicyAllowed(String shopId, String listingId, String rawField, String rawValue) {
+      if (!PricingPolicyRules.validId(shopId) || !PricingPolicyRules.validId(listingId)) return false;
+      String field = normalizePolicyField(rawField);
+      if (field == null) return false;
+      try {
+         YamlConfiguration yaml = loadStrict(this.file);
+         validate(yaml);
+         if (field.equals("enabled")) return parseBoolean(rawValue) != null;
+         Double target = parseFinite(rawValue);
+         if (target == null) return false;
+         double fallback = switch (field) {
+            case "target-stock-ratio", "sensitivity" -> 0.5;
+            case "min-multiplier" -> 0.75;
+            case "max-multiplier" -> 1.5;
+            default -> throw new IllegalArgumentException("unknown field");
+         };
+         double before = PricingPolicyRules.number(yaml.get("shops." + shopId + "." + listingId + "." + field), fallback, field);
+         return PricingPolicyRules.managerAllowed(field, before, target);
+      } catch (IOException | IllegalArgumentException invalid) {
+         return false;
       }
    }
 
