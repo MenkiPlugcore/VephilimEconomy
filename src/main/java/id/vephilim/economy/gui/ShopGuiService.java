@@ -40,13 +40,14 @@ public final class ShopGuiService {
    }
 
    public void open(Player player, Shop shop) {
-      ShopInventoryHolder holder = new ShopInventoryHolder(shop.id());
+      ShopInventoryHolder holder = new ShopInventoryHolder(shop, player.getUniqueId());
       Component title = this.miniMessage.deserialize(shop.displayName());
       Inventory inventory = Bukkit.createInventory(holder, shop.size(), title);
       holder.attach(inventory);
 
+      String balance = shop.listings().isEmpty() ? "" : escapeMini(this.economy.format(this.economy.balance(player)));
       for (ShopListing listing : shop.listings().values()) {
-         inventory.setItem(listing.slot(), this.render(player, shop, listing));
+         inventory.setItem(listing.slot(), this.render(player, shop, listing, balance));
       }
 
       player.openInventory(inventory);
@@ -74,7 +75,7 @@ public final class ShopGuiService {
       }
    }
 
-   private ItemStack render(Player player, Shop shop, ShopListing listing) {
+   private ItemStack render(Player player, Shop shop, ShopListing listing, String balance) {
       ItemStack stack = new ItemStack(listing.material());
       ItemMeta meta = stack.getItemMeta();
       meta.displayName(this.miniMessage.deserialize("<white><bold>" + escapeMini(prettyName(listing.material().name())) + "</bold></white>"));
@@ -89,7 +90,7 @@ public final class ShopGuiService {
       meta.getPersistentDataContainer().set(this.buyQuoteKey, PersistentDataType.DOUBLE, buyPrice);
       meta.getPersistentDataContainer().set(this.sellQuoteKey, PersistentDataType.DOUBLE, sellPrice);
       lore.add(this.miniMessage.deserialize("<gray>Stok pedagang: <white>" + stock + "</white>/<white>" + listing.maxStock() + "</white></gray>"));
-      lore.add(this.miniMessage.deserialize("<gray>Saldo kamu: <gold>" + escapeMini(this.economy.format(this.economy.balance(player))) + "</gold></gray>"));
+      lore.add(this.miniMessage.deserialize("<gray>Saldo kamu: <gold>"  + balance + "</gold></gray>"));
       DynamicPricingService.PriceQuote marketQuote = listing.mode().canBuy() ? buyQuote : sellQuote;
       if (marketQuote != null && marketQuote.dynamic()) {
          long percent = Math.round((marketQuote.multiplier() - 1.0) * 100.0);
@@ -126,6 +127,7 @@ public final class ShopGuiService {
             lore.add(this.miniMessage.deserialize("<red><bold>STOK HABIS</bold></red>"));
          } else {
             lore.add(this.miniMessage.deserialize("<dark_gray>Kiri: beli 1 • Shift+kiri: beli " + this.bulkAmount + "</dark_gray>"));
+            this.addBulkTotal(lore, "Total beli", buyPrice);
          }
       }
 
@@ -140,12 +142,20 @@ public final class ShopGuiService {
             lore.add(this.miniMessage.deserialize("<yellow><bold>STOK PEDAGANG PENUH</bold></yellow>"));
          } else {
             lore.add(this.miniMessage.deserialize("<dark_gray>Kanan: jual 1 • Shift+kanan: jual " + this.bulkAmount + "</dark_gray>"));
+            this.addBulkTotal(lore, "Total jual", sellPrice);
          }
       }
 
       meta.lore(lore);
       stack.setItemMeta(meta);
       return stack;
+   }
+
+   private void addBulkTotal(List<Component> lore, String label, double unitPrice) {
+      double total = unitPrice * this.bulkAmount;
+      if (this.bulkAmount > 1 && Double.isFinite(total) && total > 0.0) {
+         lore.add(this.miniMessage.deserialize("<gray>" + label + " x" + this.bulkAmount + ": <gold>" + escapeMini(this.economy.format(total)) + "</gold></gray>"));
+      }
    }
 
    private static String prettyName(String raw) {
