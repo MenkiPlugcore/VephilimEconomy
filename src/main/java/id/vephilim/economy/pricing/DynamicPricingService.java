@@ -262,6 +262,10 @@ public final class DynamicPricingService {
       return this.marketState == null ? 0 : this.marketState.sampleCount();
    }
 
+   public void applyRecordedMarketExpiry(java.util.List<MarketEventService.MarketEvent> evidence) {
+      if (this.marketEvents != null) this.marketEvents.applyRecordedExpiry(evidence);
+   }
+
    public String marketEventStatus() {
       return this.marketEvents == null ? "UNAVAILABLE" : this.marketEvents.statusSummary();
    }
