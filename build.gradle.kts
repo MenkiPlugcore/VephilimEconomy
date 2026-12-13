@@ -75,7 +75,7 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
             val names = zip.entries().asSequence().map { it.name }.toList()
             val actual = names.filter { it.startsWith("id/vephilim/economy/") && !it.startsWith("id/vephilim/economy/libs/") && it.endsWith(".class") }.toSet()
             val expectedRc2 = expected + setOf("id/vephilim/economy/LegacyDataMigration.class", "id/vephilim/economy/transaction/CommittedReceipt.class", "id/vephilim/economy/transaction/ReceiptFeed.class", "id/vephilim/economy/transaction/TransactionGate.class", "id/vephilim/economy/transaction/JournalEvidence.class")
-            val expectedRc6 = expectedRc2 + "id/vephilim/economy/gui/ShopViewState.class"
+            val expectedRc6 = expectedRc2 + "id/vephilim/economy/gui/ShopViewState.class" + "id/vephilim/economy/admin/AdminInputRules.class"
             check(actual == expectedRc6) { "Class inventory changed; missing=${expectedRc6-actual}; extra=${actual-expectedRc6}" }
             check(names.none { it.startsWith("id/cdr/vephilimeconomy/") }) { "Legacy package leaked" }
             for (line in file("recovery-resource-sha256.txt").readLines().filter { it.isNotBlank() }) {
@@ -158,3 +158,10 @@ val verifyShopViewState = tasks.register<JavaExec>("verifyShopViewState") {
     mainClass.set("id.vephilim.economy.gui.ShopViewStateSelfTest")
 }
 tasks.check { dependsOn(verifyShopViewState) }
+
+val verifyAdminInputRules = tasks.register<JavaExec>("verifyAdminInputRules") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("id.vephilim.economy.admin.AdminInputRulesSelfTest")
+}
+tasks.check { dependsOn(verifyAdminInputRules) }
