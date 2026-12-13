@@ -68,6 +68,7 @@ def run(args):
         save()
         print("EVIDENCE: "+str(out))
         print("EVIDENCE SHA256="+digest(out))
+    return out
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
