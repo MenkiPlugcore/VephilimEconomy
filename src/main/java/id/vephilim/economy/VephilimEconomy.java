@@ -543,6 +543,7 @@ public final class VephilimEconomy extends AruPlugin {
 
       try {
          service.load(registry);
+         service.inheritChurnFrom(this.dynamicPricingService);
          return service;
       } catch (IllegalArgumentException var4) {
          throw new IOException("pricing policy validation failed: " + var4.getMessage(), var4);
