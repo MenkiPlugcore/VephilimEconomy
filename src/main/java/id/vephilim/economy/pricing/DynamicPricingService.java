@@ -398,7 +398,7 @@ public final class DynamicPricingService {
    }
 
    private static double roundCurrency(double value) {
-      return !Double.isFinite(value) ? value : Math.round(value * 100.0) / 100.0;
+      return MarketPriceMath.roundCurrency(value);
    }
 
    private static double clamp(double value, double min, double max) {
