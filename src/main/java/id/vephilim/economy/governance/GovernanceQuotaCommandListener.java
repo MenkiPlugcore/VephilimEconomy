@@ -480,49 +480,7 @@ public final class GovernanceQuotaCommandListener implements Listener {
    }
 
    private boolean managerPolicyGuard(String shopId, String listingId, String rawField, String rawValue) {
-      String normalizedField = rawField.toLowerCase(Locale.ROOT);
-
-      String field = switch (normalizedField) {
-         case "enabled", "enable" -> "enabled";
-         case "target", "target-stock-ratio" -> "target-stock-ratio";
-         case "sensitivity", "sens" -> "sensitivity";
-         case "min", "min-multiplier" -> "min-multiplier";
-         case "max", "max-multiplier" -> "max-multiplier";
-         default -> null;
-      };
-      if (field == null) {
-         return false;
-      } else if (field.equals("enabled")) {
-         return PricingAdminService.parseBoolean(rawValue) != null;
-      } else {
-         Double target = PricingAdminService.parseFinite(rawValue);
-         if (target == null) {
-            return false;
-         } else {
-            File file = new File(this.plugin.getDataFolder(), "pricing.yml");
-            YamlConfiguration yaml = YamlConfiguration.loadConfiguration(file);
-            String path = "shops." + shopId + "." + listingId + "." + field;
-
-            double fallback = switch (field) {
-               case "target-stock-ratio", "sensitivity" -> 0.5;
-               case "min-multiplier" -> 0.75;
-               case "max-multiplier" -> 1.5;
-               default -> 0.0;
-            };
-            double before = yaml.getDouble(path, fallback);
-            if (!Double.isFinite(before)) {
-               return false;
-            } else {
-               return switch (field) {
-                  case "target-stock-ratio" -> target >= 0.2 && target <= 0.8 && Math.abs(target - before) <= 0.10000010000000001;
-                  case "sensitivity" -> target >= 0.0 && target <= 1.5 && Math.abs(target - before) <= 0.2500001;
-                  case "min-multiplier" -> target >= 0.5 && target <= 1.0 && Math.abs(target - before) <= 0.2500001;
-                  case "max-multiplier" -> target >= 1.0 && target <= 2.0 && Math.abs(target - before) <= 0.2500001;
-                  default -> false;
-               };
-            }
-         }
-      }
+      return this.pricingAdmin.managerPolicyAllowed(shopId, listingId, rawField, rawValue);
    }
 
    private GovernanceQuotaCommandListener.MutationAccess mutationAccess(CommandSender sender, String shopId) {
