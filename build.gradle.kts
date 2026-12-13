@@ -77,7 +77,8 @@ val verifyEconomyJar = tasks.register("verifyEconomyJar") {
             val expectedRc2 = expected + setOf("id/vephilim/economy/LegacyDataMigration.class", "id/vephilim/economy/transaction/CommittedReceipt.class", "id/vephilim/economy/transaction/ReceiptFeed.class", "id/vephilim/economy/transaction/TransactionGate.class", "id/vephilim/economy/transaction/JournalEvidence.class")
             val expectedRc6 = expectedRc2 + "id/vephilim/economy/gui/ShopViewState.class" + "id/vephilim/economy/admin/AdminInputRules.class" + "id/vephilim/economy/gui/ShopNotifications.class" + "id/vephilim/economy/gui/ShopNotifications\$1.class"
             val expectedRc7 = expectedRc6 + "id/vephilim/economy/pricing/MarketPriceMath.class" + "id/vephilim/economy/pricing/MarketStateRules.class" + "id/vephilim/economy/pricing/MarketChurnGuard.class" + "id/vephilim/economy/pricing/MarketChurnGuard\$Stamp.class" - "id/vephilim/economy/pricing/DynamicPricingService\$DirectionStamp.class"
-            check(actual == expectedRc7) { "Class inventory changed; missing=${expectedRc7-actual}; extra=${actual-expectedRc7}" }
+            val expectedRc7Events = expectedRc7 + "id/vephilim/economy/market/MarketEventRules.class"
+            check(actual == expectedRc7Events) { "Class inventory changed; missing=${expectedRc7Events-actual}; extra=${actual-expectedRc7Events}" }
             check(names.none { it.startsWith("id/cdr/vephilimeconomy/") }) { "Legacy package leaked" }
             for (line in file("recovery-resource-sha256.txt").readLines().filter { it.isNotBlank() }) {
                 val (hash, name) = line.split("  ", limit=2)
@@ -194,3 +195,10 @@ val verifyMarketChurnGuard = tasks.register<JavaExec>("verifyMarketChurnGuard") 
     mainClass.set("id.vephilim.economy.pricing.MarketChurnGuardSelfTest")
 }
 tasks.check { dependsOn(verifyMarketChurnGuard) }
+
+val verifyMarketEventRules = tasks.register<JavaExec>("verifyMarketEventRules") {
+    dependsOn(tasks.testClasses)
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("id.vephilim.economy.market.MarketEventRulesSelfTest")
+}
+tasks.check { dependsOn(verifyMarketEventRules) }
