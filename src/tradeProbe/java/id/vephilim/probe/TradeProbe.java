@@ -85,7 +85,7 @@ public final class TradeProbe extends JavaPlugin {
     private void check(String label) throws Exception {
         need(Bukkit.isPrimaryThread(),"main thread");
         need(economy.isEnabled() && professions.isEnabled(),"candidate enabled");
-        need("1.2.0-RC5".equals(economy.getPluginMeta().getVersion()) && "0.1.0-RC3.3.1".equals(professions.getPluginMeta().getVersion()),"versions");
+        need("1.2.0-RC9".equals(economy.getPluginMeta().getVersion()) && "0.1.0-RC3.5".equals(professions.getPluginMeta().getVersion()),"versions");
         need(Bukkit.getBukkitVersion().startsWith("1.21.11-") && Runtime.version().feature()==21,"runtime version");
         Player p=Bukkit.getPlayerExact(name);
         need(p!=null && p.getUniqueId().equals(account) && Bukkit.getOnlinePlayers().size()==1,"fixture player");
