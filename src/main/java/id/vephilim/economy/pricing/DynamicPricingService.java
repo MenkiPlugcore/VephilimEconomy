@@ -121,6 +121,14 @@ public final class DynamicPricingService {
    }
 
    public DynamicPricingService.PriceQuote quote(Shop shop, ShopListing listing, int currentStock, TransactionType type) {
+      return this.quoteInternal(shop, listing, currentStock, type, true);
+   }
+
+   public PriceQuote previewQuote(Shop shop, ShopListing listing, int currentStock, TransactionType type) {
+      return this.quoteInternal(shop, listing, currentStock, type, false);
+   }
+
+   private PriceQuote quoteInternal(Shop shop, ShopListing listing, int currentStock, TransactionType type, boolean persist) {
       double basePrice = type == TransactionType.BUY ? listing.buyPrice() : listing.sellPrice();
       DynamicPricingService.Policy policy = this.policies.get(key(shop.id(), listing.id()));
       double currentRatio = listing.maxStock() <= 0 ? 0.0 : clamp((double)currentStock / listing.maxStock(), 0.0, 1.0);
@@ -135,17 +143,13 @@ public final class DynamicPricingService {
          double desiredPressure = pressureFor(currentRatio, policy);
          double desiredRawMultiplier = 1.0 + policy.sensitivity() * desiredPressure;
          double desiredMultiplier = clamp(desiredRawMultiplier, policy.minMultiplier(), policy.maxMultiplier());
-         MarketStateRepository.Resolution resolution = this.marketState
-            .resolve(
-               shop.id(),
-               listing.id(),
-               currentStock,
-               desiredMultiplier,
-               policyFingerprint(policy, listing),
-               System.currentTimeMillis(),
-               this.quoteCooldownMillis,
-               this.minStockChangeToResample
-            );
+         String fingerprint = policyFingerprint(policy, listing);
+         long now = System.currentTimeMillis();
+         MarketStateRepository.Resolution resolution = persist
+            ? this.marketState.resolve(shop.id(), listing.id(), currentStock, desiredMultiplier, fingerprint,
+               now, this.quoteCooldownMillis, this.minStockChangeToResample)
+            : this.marketState.preview(shop.id(), listing.id(), currentStock, desiredMultiplier, fingerprint,
+               now, this.quoteCooldownMillis, this.minStockChangeToResample);
          if (!resolution.healthy()) {
             quote = DynamicPricingService.PriceQuote.staticPrice(basePrice, currentRatio);
          } else {
@@ -250,7 +254,8 @@ public final class DynamicPricingService {
          + this.quoteCooldownMillis / 1000L
          + "s, reverse="
          + this.reversalCooldownMillis / 1000L
-         + "s, events="
+         + "s, churnTracked=" + this.churnGuard.size()
+         + ", events="
          + (this.marketEvents == null ? "UNAVAILABLE" : this.marketEvents.statusSummary())
          + ")";
    }
