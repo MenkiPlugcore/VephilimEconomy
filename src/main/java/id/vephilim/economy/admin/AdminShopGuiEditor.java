@@ -55,6 +55,14 @@ public final class AdminShopGuiEditor implements Listener {
       this.plugin = plugin;
    }
 
+   @EventHandler(priority = EventPriority.LOWEST)
+   public void cancelPendingOnCommand(PlayerCommandPreprocessEvent event) {
+      UUID id = event.getPlayer().getUniqueId();
+      this.categoryStates.remove(id);
+      this.pendingNpcBind.remove(id);
+      this.wizardStates.remove(id);
+   }
+
    @EventHandler(
       priority = EventPriority.HIGHEST,
       ignoreCancelled = true
@@ -89,42 +97,32 @@ public final class AdminShopGuiEditor implements Listener {
    )
    public void onClick(InventoryClickEvent event) {
       Inventory top = event.getView().getTopInventory();
-      if (event.getWhoClicked() instanceof Player player) {
-         if (top.getHolder() instanceof AdminShopGuiEditor.DashboardHolder holder) {
-            event.setCancelled(true);
-            if (this.canOpen(player) && event.getClickedInventory() == top) {
-               this.handleDashboardClick(player, holder, event.getRawSlot());
-            }
-         } else if (top.getHolder() instanceof AdminShopGuiEditor.EditorHolder holderx) {
-            event.setCancelled(true);
-            if (!this.canOpen(player)) {
-               player.closeInventory();
-            } else if (event.getClickedInventory() == top) {
-               this.handleEditorClick(player, holderx, event.getRawSlot());
-            }
-         } else if (top.getHolder() instanceof AdminShopGuiEditor.WizardHolder holderxx) {
-            event.setCancelled(true);
-            if (!this.canManageItems(player)) {
-               player.closeInventory();
-            } else if (event.getClickedInventory() == top) {
-               this.handleWizardClick(player, holderxx, event.getRawSlot(), event.getClick());
-            }
-         } else if (top.getHolder() instanceof AdminShopGuiEditor.CategorySizeHolder holderxxx) {
-            event.setCancelled(true);
-            if (this.canCreate(player) && event.getClickedInventory() == top) {
-               this.handleCategorySizeClick(player, holderxxx, event.getRawSlot());
-            }
+      InventoryHolder holder = top.getHolder();
+      if (!(holder instanceof DashboardHolder || holder instanceof EditorHolder || holder instanceof WizardHolder
+         || holder instanceof CategorySizeHolder || holder instanceof BindingHolder)) return;
+      event.setCancelled(true);
+      if (!(event.getWhoClicked() instanceof Player player) || event.getClickedInventory() != top) return;
+      ClickType click = event.getClick();
+      if (click != ClickType.LEFT && click != ClickType.RIGHT && click != ClickType.SHIFT_LEFT && click != ClickType.SHIFT_RIGHT) return;
+      int slot = event.getRawSlot();
+      if (slot < 0 || slot >= top.getSize()) return;
+      // Inventory transitions are unsafe inside InventoryClickEvent; recheck the exact view next tick.
+      Bukkit.getScheduler().runTask(this.plugin, () -> {
+         if (!player.isOnline() || player.getOpenInventory().getTopInventory() != top) return;
+         if (holder instanceof DashboardHolder dashboard && this.canOpen(player)) {
+            this.handleDashboardClick(player, dashboard, slot);
+         } else if (holder instanceof EditorHolder editor && this.canOpen(player)) {
+            this.handleEditorClick(player, editor, slot);
+         } else if (holder instanceof WizardHolder wizard && this.canManageItems(player)) {
+            this.handleWizardClick(player, wizard, slot, click);
+         } else if (holder instanceof CategorySizeHolder category && this.canCreate(player)) {
+            this.handleCategorySizeClick(player, category, slot);
+         } else if (holder instanceof BindingHolder binding && this.canBind(player)) {
+            this.handleBindingClick(player, binding, slot);
          } else {
-            if (top.getHolder() instanceof AdminShopGuiEditor.BindingHolder holderxxxx) {
-               event.setCancelled(true);
-               if (!this.canBind(player) || event.getClickedInventory() != top) {
-                  return;
-               }
-
-               this.handleBindingClick(player, holderxxxx, event.getRawSlot());
-            }
+            player.closeInventory();
          }
-      }
+      });
    }
 
    @EventHandler(
@@ -165,10 +163,24 @@ public final class AdminShopGuiEditor implements Listener {
    )
    public void onChat(AsyncPlayerChatEvent event) {
       UUID playerId = event.getPlayer().getUniqueId();
-      if (this.categoryStates.containsKey(playerId)) {
+      CategoryCreateState expected = this.categoryStates.get(playerId);
+      if (expected != null) {
          event.setCancelled(true);
          String message = event.getMessage();
-         Bukkit.getScheduler().runTask(this.plugin, () -> this.handleCategoryChat(event.getPlayer(), message));
+         Bukkit.getScheduler().runTask(this.plugin, () -> {
+            Player player = event.getPlayer();
+            if (this.categoryStates.get(playerId) != expected) return;
+            if (!player.isOnline() || !this.canCreate(player)) {
+               this.categoryStates.remove(playerId, expected);
+               return;
+            }
+            if (System.nanoTime() - expected.started >= 120_000_000_000L) {
+               this.categoryStates.remove(playerId, expected);
+               player.sendMessage(Component.text("[CVE Shop] Input kedaluwarsa. Buka editor kembali.", NamedTextColor.YELLOW));
+               return;
+            }
+            this.handleCategoryChat(player, message);
+         });
       }
    }
 
@@ -179,6 +191,12 @@ public final class AdminShopGuiEditor implements Listener {
       Player player = event.getPlayer();
       String shopId = this.pendingNpcBind.get(player.getUniqueId());
       if (shopId != null) {
+         if (!this.canBind(player)) {
+            this.pendingNpcBind.remove(player.getUniqueId(), shopId);
+            player.sendMessage(Component.text("[CVE Shop] Izin binding NPC tidak tersedia.", NamedTextColor.RED));
+            return;
+         }
+         if (event.getHand() != org.bukkit.inventory.EquipmentSlot.HAND) return;
          NPC npc = CitizensAPI.getNPCRegistry().getNPC(event.getRightClicked());
          if (npc == null) {
             player.sendMessage(
@@ -326,7 +344,7 @@ public final class AdminShopGuiEditor implements Listener {
       this.categoryStates.put(player.getUniqueId(), new AdminShopGuiEditor.CategoryCreateState());
       player.closeInventory();
       player.sendMessage(Component.text("[CVE Shop] Ketik ID kategori/shop baru di chat. Contoh: alchemist", NamedTextColor.GOLD));
-      player.sendMessage(Component.text("Ketik 'batal' untuk membatalkan.", NamedTextColor.GRAY));
+      player.sendMessage(Component.text("Ketik 'batal' untuk membatalkan. Waktu input: 2 menit.", NamedTextColor.GRAY));
    }
 
    private void handleCategoryChat(Player player, String rawMessage) {
@@ -344,8 +362,10 @@ public final class AdminShopGuiEditor implements Listener {
             } else if (this.plugin.findRuntimeShop(id).isPresent()) {
                player.sendMessage(Component.text("[CVE Shop] Shop '" + id + "' sudah ada. Gunakan ID lain.", NamedTextColor.RED));
             } else {
-               state.shopId = id;
-               state.stage = AdminShopGuiEditor.CategoryStage.DISPLAY_NAME;
+               CategoryCreateState next = new CategoryCreateState();
+               next.shopId = id;
+               next.stage = AdminShopGuiEditor.CategoryStage.DISPLAY_NAME;
+               this.categoryStates.put(player.getUniqueId(), next);
                player.sendMessage(Component.text("[CVE Shop] ID: " + id, NamedTextColor.GREEN));
                player.sendMessage(Component.text("Sekarang ketik nama tampilan kategori. Contoh: Alchemist Kerajaan", NamedTextColor.GOLD));
             }
@@ -467,7 +487,7 @@ public final class AdminShopGuiEditor implements Listener {
       this.pendingNpcBind.put(player.getUniqueId(), shopId);
       player.closeInventory();
       player.sendMessage(Component.text("[CVE Shop] Mode binding aktif untuk shop '" + shopId + "'.", NamedTextColor.GOLD));
-      player.sendMessage(Component.text("Klik kanan Citizens NPC yang ingin dipakai. Buka /cve shop editor untuk membatalkan.", NamedTextColor.YELLOW));
+      player.sendMessage(Component.text("Klik kanan Citizens NPC yang ingin dipakai. Ketik perintah apa saja untuk membatalkan.", NamedTextColor.YELLOW));
    }
 
    private void startAddWizard(Player player, Shop shop) {
@@ -934,6 +954,7 @@ public final class AdminShopGuiEditor implements Listener {
    }
 
    private static final class CategoryCreateState {
+      private final long started = System.nanoTime();
       private AdminShopGuiEditor.CategoryStage stage = AdminShopGuiEditor.CategoryStage.ID;
       private String shopId;
       private String displayName;
