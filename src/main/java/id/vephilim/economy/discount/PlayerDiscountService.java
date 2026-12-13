@@ -483,7 +483,7 @@ public final class PlayerDiscountService {
    }
 
    private static double round2(double value) {
-      return Math.round(value * 100.0) / 100.0;
+      return id.vephilim.economy.pricing.MarketPriceMath.roundCurrency(value);
    }
 
    private static void moveReplace(File source, File target) throws IOException {
