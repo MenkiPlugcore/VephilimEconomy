@@ -23,7 +23,11 @@ public final class ReceiptFeed {
         if (!receipt.fresh(now) || known.containsKey(receipt.transaction()) || pending.size()>=QUEUE_LIMIT) {
             dropped++; return false;
         }
-        if (known.size()>=CACHE_LIMIT) known.remove(known.keySet().iterator().next());
+        if (known.size()>=CACHE_LIMIT) {
+            // Do not evict a still-authoritative receipt to admit a newer one.
+            known.entrySet().removeIf(e -> !e.getValue().fresh(now));
+            if (known.size()>=CACHE_LIMIT) { dropped++; return false; }
+        }
         known.put(receipt.transaction(),receipt);
         pending.addLast(receipt); accepted++; return true;
     }
@@ -61,7 +65,14 @@ public final class ReceiptFeed {
         } catch (IllegalArgumentException | NullPointerException invalid) { return Map.of("state","INVALID_REQUEST"); }
     }
 
+    /** Revoke outstanding receipt authority without replaying any notification. */
+    public void invalidate() {
+        checkThread();
+        missed += pending.size();
+        pending.clear(); known.clear();
+    }
+
     public void close() {
-        checkThread(); closed=true; pending.clear(); known.clear();
+        checkThread(); closed=true; invalidate();
     }
 }
