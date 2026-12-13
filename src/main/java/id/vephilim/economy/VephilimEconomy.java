@@ -1,6 +1,7 @@
 package id.vephilim.economy;
 
 import id.vephilim.economy.admin.AdminAuditService;
+import id.vephilim.economy.admin.AdminShopGuiEditor;
 import id.vephilim.economy.admin.RoyalAdminPanel;
 import id.vephilim.economy.admin.ShopAdminService;
 import id.vephilim.economy.audit.AuditService;
@@ -149,6 +150,9 @@ public final class VephilimEconomy extends AruPlugin {
             command.setExecutor(commandHandler);
             command.setTabCompleter(commandHandler);
             this.logDiagnostics("Startup");
+            // Install once per enable, outside the reloadable commerce listeners.
+            this.getServer().getPluginManager().registerEvents(new AdminShopGuiEditor(this), this);
+            this.getLogger().info("Shop Editor ready: /cve shop editor");
             RoyalAdminPanel.install(this);
             this.receiptTask = this.getServer().getScheduler().runTaskTimer(this, this::deliverReceipts, 1L, 1L);
          }
