@@ -98,9 +98,14 @@ public final class TransactionService {
             return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "amount outside allowed range");
          if ((type == TransactionType.BUY && !listing.mode().canBuy()) || (type == TransactionType.SELL && !listing.mode().canSell()))
             return this.reject(transactionId, player, shop, listing, type, amount, TransactionFailure.NOT_ALLOWED, "listing mode does not allow " + type);
-         return type == TransactionType.BUY
+         if (this.pricing != null && !this.pricing.checkChurn(playerId, shop, listing, type).allowed())
+            return TransactionResult.failed(transactionId, TransactionFailure.BUSY);
+         TransactionResult result = type == TransactionType.BUY
              ? this.buy(transactionId, player, shop, listing, amount, expectedUnitPrice)
              : this.sell(transactionId, player, shop, listing, amount, expectedUnitPrice);
+         if (result.success() && this.pricing != null)
+            this.pricing.recordSuccessfulTransaction(playerId, shop, listing, type);
+         return result;
       } catch (RuntimeException | LinkageError failure) {
          // Unknown side effects: do not guess, retry, or issue an automatic compensating payment.
          this.tripSafety(transactionId, "Unexpected transaction exception; reconcile journal, stock, inventory and Vault: " + failure.getClass().getSimpleName());
