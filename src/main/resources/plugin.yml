@@ -1,5 +1,5 @@
 name: VephilimEconomy
-version: '1.2.0-RC9'
+version: '1.2.0-RC10'
 main: id.vephilim.economy.VephilimEconomy
 api-version: '1.21.11'
 authors: [MenkiPlugcore]
@@ -10,7 +10,7 @@ depend: [Citizens, Vault]
 commands:
   veconomy:
     description: Administrative, shop discount, GUI shop/category editor, Citizens binding, market pricing, RP market events, and economy governance command for VephilimEconomy.
-    usage: /veconomy <admin|reload|status|doctor|safety|shop|discount|governance|pricing|market>
+    usage: /cve [admin|reload|status|doctor]
     aliases: [cve]
 
 permissions:

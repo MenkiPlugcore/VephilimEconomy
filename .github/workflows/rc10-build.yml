@@ -1,0 +1,30 @@
+name: RC10 build
+on:
+  push:
+    branches: ['development/1.2.0-rc10']
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.12.1'
+      - name: Build and verification
+        env:
+          ARU_PACKAGES_USER: ${{ secrets.ARU_PACKAGES_USER || github.repository_owner }}
+          ARU_PACKAGES_TOKEN: ${{ secrets.ARU_PACKAGES_TOKEN }}
+        run: gradle --no-daemon clean build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VephilimEconomy-1.2.0-RC10
+          path: build/libs/*-1.2.0-RC10.jar
+          if-no-files-found: error

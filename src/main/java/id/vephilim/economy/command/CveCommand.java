@@ -75,11 +75,15 @@ public final class CveCommand implements CommandExecutor, TabCompleter {
    public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
       if (args.length == 0) {
          sender.sendMessage(
-            "§6VephilimEconomy §7- §f/cve reload §7| §f/cve status §7| §f/cve doctor §7| §f/cve safety §7| §f/cve shop §7| §f/cve governance"
+            "§6VephilimEconomy §7- §f/cve admin §7| §f/cve reload §7| §f/cve doctor §7| §f/cve status"
          );
          return true;
       } else {
          String sub = args[0].toLowerCase(Locale.ROOT);
+         if (sub.equals("admin")) {
+            sender.sendMessage(hasAdmin(sender) ? "§eBuka /cve admin langsung di dalam game." : "§cKamu tidak memiliki akses admin.");
+            return true;
+         }
          if (sub.equals("shop")) {
             return this.handleShop(sender, args);
          } else if (sub.equals("governance")) {
@@ -127,7 +131,7 @@ public final class CveCommand implements CommandExecutor, TabCompleter {
                case "safety":
                   return this.handleSafety(sender, args);
                default:
-                  sender.sendMessage("§cSubcommand tidak dikenal. Gunakan /cve reload, /cve status, /cve doctor, /cve safety, /cve shop, atau /cve governance.");
+                  sender.sendMessage("§cSubcommand tidak dikenal. Gunakan /cve admin atau /cve doctor.");
                   return true;
             }
          }
@@ -839,6 +843,10 @@ public final class CveCommand implements CommandExecutor, TabCompleter {
    }
 
    public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
+      if (args.length == 0) return Collections.emptyList();
+      if (args.length == 1 && sender instanceof Player && hasAdmin(sender)) {
+         return matches(args[0], List.of("admin", "reload", "status", "doctor"));
+      }
       if (args.length != 1) {
          if (args[0].equalsIgnoreCase("shop")) {
             return this.completeShop(sender, args);

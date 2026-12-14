@@ -261,6 +261,9 @@ public final class AdminShopGuiEditor implements Listener {
          this.openDashboard(player, holder.page - 1);
       } else if (rawSlot == 46 && holder.page + 1 < this.dashboardPageCount()) {
          this.openDashboard(player, holder.page + 1);
+      } else if (rawSlot == 47 && player.hasPermission(ADMIN)) {
+         player.closeInventory();
+         player.chat("/cve admin");
       } else if (rawSlot == 49) {
          this.openDashboard(player, holder.page);
       } else if (rawSlot == 53) {
@@ -639,6 +642,7 @@ public final class AdminShopGuiEditor implements Listener {
             inventory.setItem(46, button(Material.ARROW, "Halaman Berikutnya", "Page " + (page + 2) + " / " + pages));
          }
 
+         if (player.hasPermission(ADMIN)) inventory.setItem(47, button(Material.ARROW, "Kembali ke Menu Ekonomi", "Buka panel utama"));
          inventory.setItem(49, button(Material.COMPASS, "Refresh", "Muat ulang kategori dari runtime"));
          inventory.setItem(
             51, button(Material.BOOK, "Shop Category Manager", "Klik kategori untuk membuka editor", "Kategori baru dibuat aman lewat ShopAdminService")
